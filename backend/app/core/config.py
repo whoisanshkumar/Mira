@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     secret_key: str = "mira-dev-secret-change-me"
     token_expire_days: int = 30
     cors_origins: str = "*"
+    cors_origin_regex: str = ""
 
     # Real LLM keys — optional; mock engine is used when both are empty.
     openai_api_key: str | None = None
