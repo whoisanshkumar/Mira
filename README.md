@@ -44,6 +44,26 @@ npm install && npm run dev
 
 Open http://localhost:5173 — demo login is automatic (`demo@mira.app / mira1234`).
 
+## Live deployment (Vercel + Supabase)
+
+MIRA runs 24/7 from this repo:
+
+| Piece | Where | Notes |
+|-------|-------|-------|
+| **Web demo** | `mira-web-whoisanshkumars-projects.vercel.app` (Vercel project `mira-web`) | Vite build from `web-demo/`, talks to the API via `VITE_API_URL` |
+| **API** | `mira-api-whoisanshkumars-projects.vercel.app` (Vercel project `mira-api`) | FastAPI serverless functions from `backend/`, auto-detected by Vercel, pinned to Mumbai (`bom1`) |
+| **Database** | Supabase project `Mira` (`kjfdayvynoiqdzrlikcb`, Mumbai `ap-south-1`) | PostgreSQL via the session pooler; schema + demo seed are created automatically on first cold start |
+
+Environment lives in the Vercel project settings (`DATABASE_URL`, `SECRET_KEY`,
+`CORS_ORIGINS`, `CORS_ORIGIN_REGEX`, `VITE_API_URL`) — nothing secret is committed.
+Redeploys happen via the Vercel dashboard/API from any branch; the API's Swagger docs
+are at `/docs` on the API URL.
+
+> Note: Vercel's team-default **Deployment Protection** (SSO login wall) applies to
+> these projects. To share the demo publicly, set Deployment Protection → **Disabled**
+> for both projects in their Vercel settings, or add a custom domain.
+
+
 ## Enabling the real LLM (GPT-4o / Claude)
 
 The empathy engine (`backend/app/services/llm.py`) uses a real LLM when a key is present, and a
