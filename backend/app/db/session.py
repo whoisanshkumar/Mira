@@ -26,6 +26,31 @@ else:
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
+def ensure_schema(engine) -> None:
+    """Lightweight column migration for fields added after first release.
+
+    Base.metadata.create_all only creates missing *tables*, so columns we add to
+    existing tables later are patched here (works on SQLite and PostgreSQL).
+    """
+    from sqlalchemy import inspect, text
+
+    insp = inspect(engine)
+    if "users" not in insp.get_table_names():
+        return
+    existing = {c["name"] for c in insp.get_columns("users")}
+    additions = {
+        "age": "ALTER TABLE users ADD COLUMN age INTEGER",
+        "sex": "ALTER TABLE users ADD COLUMN sex VARCHAR(20)",
+        "allergies": "ALTER TABLE users ADD COLUMN allergies JSON",
+        "conditions": "ALTER TABLE users ADD COLUMN conditions JSON",
+        "medications": "ALTER TABLE users ADD COLUMN medications JSON",
+    }
+    with engine.begin() as conn:
+        for col, ddl in additions.items():
+            if col not in existing:
+                conn.execute(text(ddl))
+
+
 class Base(DeclarativeBase):
     pass
 

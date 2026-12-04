@@ -6,17 +6,23 @@ import { IconSend } from "../components/Icons.jsx";
 const QUICK = [
   "I have cramps today",
   "I'm feeling really moody",
-  "Explain my cycle phases",
+  "Log my water intake as 2 liters",
+  "Find a gynecologist near me",
   "I feel unsafe right now",
+  "I have chest pain — is this serious?",
 ];
 
 const PHASE_EMOJI = { menstrual: "🩸", follicular: "🌱", ovulatory: "🌸", luteal: "🌙" };
 
-export default function Home({ user, shared, setShared, showToast }) {
+// MIRA tags are stripped server-side; this is defense-in-depth for display.
+const stripTags = (s) => String(s || "").replace(/\[(?:EMOTION|ACTION)[^\]]*\]/gi, "").trim();
+
+export default function Home({ user, shared, setShared, showToast, go }) {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [engine, setEngine] = useState(null);
+  const [emotion, setEmotion] = useState(null);
   const [pred, setPred] = useState(shared.predictions || null);
   const bottomRef = useRef(null);
 
@@ -40,8 +46,23 @@ export default function Home({ user, shared, setShared, showToast }) {
     setBusy(true);
     try {
       const res = await api.post("/chat", { message: msg });
-      setMessages((m) => [...m, { role: "assistant", content: res.reply }]);
+      setMessages((m) => [...m, { role: "assistant", content: stripTags(res.reply) }]);
       setEngine(res.engine);
+      setEmotion(res.emotion || null);
+
+      // [ACTION: ...] protocol — route the UI to the right module
+      const action = res.action?.type;
+      if (action === "TRIGGER_SOS_OVERLAY") {
+        showToast("🚨 Emergency mode — opening your SOS Hub");
+        go?.("sos");
+      } else if (action === "FIND_CLINIC") {
+        showToast(`📍 Finding a ${res.action?.payload?.specialty || "doctor"} near you`);
+        go?.("map");
+      } else if (action === "LOG_HEALTH_DATA") {
+        showToast("✍️ Opening your tracker to save that");
+        go?.("profile");
+      }
+
       if (res.context_used && res.context_used.phase) {
         setPred((p) => ({ ...(p || {}), phase: res.context_used.phase, cycle_day: res.context_used.cycle_day }));
       }
@@ -70,7 +91,18 @@ export default function Home({ user, shared, setShared, showToast }) {
         </div>
       </div>
 
-      <Avatar moodTag={phase ? `${PHASE_EMOJI[phase] || ""} Mira is here with you` : "💜 Tap a question below"} />
+      <Avatar
+        emotion={emotion}
+        moodTag={
+          emotion === "URGENT_ALERT"
+            ? "🚨 Emergency mode — Mira is with you"
+            : emotion === "EMPATHETIC"
+              ? "💜 Mira is listening"
+              : phase
+                ? `${PHASE_EMOJI[phase] || ""} Mira is here with you`
+                : "💜 Tap a question below"
+        }
+      />
 
       <div className="chips scroll" style={{ margin: "4px 0 12px" }}>
         {QUICK.map((q) => (
@@ -87,7 +119,7 @@ export default function Home({ user, shared, setShared, showToast }) {
           </div>
         )}
         {messages.map((m, i) => (
-          <div key={i} className={`msg ${m.role}`}>{m.content}</div>
+          <div key={i} className={`msg ${m.role}`}>{stripTags(m.content)}</div>
         ))}
         {busy && (
           <div className="msg assistant typing"><i /><i /><i /></div>

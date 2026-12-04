@@ -14,6 +14,12 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(120))
     password_hash: Mapped[str] = mapped_column(String(255))
     avatar_style: Mapped[str] = mapped_column(String(40), default="aurora")
+    # Health profile — injected into MIRA's runtime context on every chat.
+    age: Mapped[int | None] = mapped_column(nullable=True)
+    sex: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    allergies: Mapped[list] = mapped_column(JSON, default=list)
+    conditions: Mapped[list] = mapped_column(JSON, default=list)
+    medications: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     cycle_logs: Mapped[list["CycleLog"]] = relationship(back_populates="user", cascade="all, delete-orphan")

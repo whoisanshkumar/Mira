@@ -223,6 +223,8 @@ textarea.input { resize: none; }
 }
 .avatar-ring { animation: spin 16s linear infinite; transform-origin: center; transform-box: fill-box; }
 @keyframes spin { to { transform: rotate(360deg) } }
+.avatar-orb.urgent { animation: orbPulse 1.1s ease-in-out infinite; }
+@keyframes orbPulse { 0%,100% { transform: scale(1) } 50% { transform: scale(1.06) } }
 .mood-tag {
   position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
   font-size: 12px; font-weight: 700; background: #fff; padding: 6px 14px;

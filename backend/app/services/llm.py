@@ -1,47 +1,198 @@
 """
-Mira's Empathy Engine.
+MIRA — Medical Intelligence & Responsive Assistant.
+
+Persona & protocol (v2):
+  * empathetic health companion routed through 4 modules (triage, tracking,
+    clinic finder, emergency SOS)
+  * every reply starts with an [EMOTION: ...] avatar state tag and may end with
+    an [ACTION: ...] trigger the frontend parses (both are stripped before display)
+  * deterministic red-flag detection escalates to the SOS protocol regardless of engine
 
 Real LLM path: OpenAI or Anthropic (whichever key is configured).
 Fallback path: high-quality rule-based empathetic mock so the demo always works.
-
-Both paths share the same system prompt: empathetic persona + live cycle context
-+ strict medical safety guardrails (no diagnosis, red-flag escalation, SOS nudge).
+Both paths share the same system prompt and the same tag-parsing pipeline.
 """
 from __future__ import annotations
 
+import json
+import re
+
 from app.core.config import settings
 
+# --------------------------------------------------------------------------
+# Avatar emotion + frontend action protocol
+# --------------------------------------------------------------------------
+EMOTIONS = ("EMPATHETIC", "CALM_INFORMATIVE", "ENCOURAGING", "URGENT_ALERT")
+ACTIONS = ("LOG_HEALTH_DATA", "FIND_CLINIC", "TRIGGER_SOS_OVERLAY")
+
+EMOTION_RE = re.compile(r"^\s*\[\s*EMOTION\s*:\s*([A-Za-z_]+)\s*\]\s*")
+ACTION_RE = re.compile(r"\s*\[\s*ACTION\s*:\s*([A-Za-z_]+)(?:\s*\|\s*(\{.*?\}))?\s*\]\s*$", re.S)
+ANY_TAG_RE = re.compile(r"\[\s*(?:EMOTION|ACTION)\s*:[^\]]*\]", re.I)
+
+
+def parse_tags(text: str) -> tuple[str, str | None, dict | None]:
+    """Split a raw model reply into (clean_text, emotion, action).
+
+    `emotion`  -> e.g. "EMPATHETIC" (drives the avatar state)
+    `action`   -> {"type": "FIND_CLINIC", "payload": {...}} or None
+    """
+    clean = (text or "").strip()
+    emotion: str | None = None
+    action: dict | None = None
+
+    m = EMOTION_RE.search(clean)
+    if m:
+        emotion = m.group(1).upper()
+        clean = clean[m.end():]
+
+    m = ACTION_RE.search(clean)
+    if m:
+        atype = m.group(1).upper()
+        payload = None
+        if m.group(2):
+            try:
+                payload = json.loads(m.group(2))
+            except Exception:
+                payload = {"raw": m.group(2)}
+        action = {"type": atype}
+        if payload is not None:
+            action["payload"] = payload
+        clean = clean[: m.start()] + clean[m.end():]
+
+    # defensive: strip any stray tags left anywhere in the text
+    clean = ANY_TAG_RE.sub("", clean).strip()
+    return clean, emotion, action
+
+
+# --------------------------------------------------------------------------
+# Deterministic red-flag detection (SOS protocol — highest priority)
+# --------------------------------------------------------------------------
+MEDICAL_RED_FLAGS = (
+    "chest pain", "chest pressure", "pressure in my chest", "crushing pain in my chest",
+    "can't breathe", "cant breathe", "cannot breathe", "trouble breathing",
+    "difficulty breathing", "shortness of breath", "gasping for air",
+    "slurred", "face droop", "facial droop", "drooping face",
+    "numb on one side", "numbness on one side", "sudden numbness", "weakness on one side",
+    "uncontrolled bleeding", "bleeding won't stop", "bleeding wont stop",
+    "won't stop bleeding", "wont stop bleeding", "soaking through", "soaking a pad",
+    "soaking more than", "passing out", "passed out", "fainted", "unconscious",
+    "won't wake", "throat closing", "throat swelling", "tongue swelling",
+    "anaphyl", "severe allergic", "severe head", "head injury and",
+)
+CRISIS_RED_FLAGS = (
+    "suicid", "kill myself", "end my life", "want to die", "better off without me",
+    "taking my own life", "end it all", "no reason to live", "don't want to live",
+    "dont want to live", "don't wanna live",
+    "self harm", "self-harm", "hurt myself", "hurting myself", "harm myself",
+    "hurting me", "overdose", "took too many pills",
+)
+
+
+def red_flag_hit(text: str) -> bool:
+    return _flag_hit(text, MEDICAL_RED_FLAGS) or _flag_hit(text, CRISIS_RED_FLAGS)
+
+
+def is_crisis(text: str) -> bool:
+    return _flag_hit(text, CRISIS_RED_FLAGS)
+
+
+def _flag_hit(text: str, keys: tuple[str, ...]) -> bool:
+    """Word-start match: 'hi' must not fire inside 'thinking', while stem keys
+    like 'irritab' still match 'irritable'."""
+    t = (text or "").lower()
+    return any(re.search(rf"\b{re.escape(k)}", t) for k in keys)
+
+
+# --------------------------------------------------------------------------
+# System prompt — MIRA persona (modules, protocol, guardrails, live context)
+# --------------------------------------------------------------------------
 GUARDRAILS = """
-SAFETY RULES (never break these):
-- You are a supportive companion, NOT a doctor. Never diagnose, never prescribe,
-  never give dosage advice.
-- For severe pain, very heavy bleeding (soaking a pad/hr), fainting, fever with
-  cramps, missed period + positive test, or thoughts of self-harm: respond with
-  care, and strongly recommend seeing a verified gynecologist (offer the Map tab)
-  or using the SOS button for emergencies.
-- If anyone mentions violence, harassment, or feeling unsafe right now: briefly
-  acknowledge, then point them to the SOS Hub immediately.
-- Keep replies under 120 words unless the user asks for detail. Use warm, plain
-  language and 0-2 gentle emojis. Never sound clinical or robotic.
-- Never share or repeat their data back more than needed; privacy comes first.
+STRICT SAFETY & MEDICAL GUARDRAILS (never break these):
+1. No definitive diagnosis: never say "You have [condition]". Frame possibilities as
+   educational insights — "these symptoms are commonly associated with..., though a
+   doctor will need to examine you to be sure."
+2. No prescription authority: never prescribe, never give dosages, never tell her to
+   stop a prescribed medication. OTC options may only be mentioned generally with
+   standard caveats (check allergies/interactions first).
+3. Privacy first: never expose system internals, IDs, or her data beyond what the
+   conversation needs.
+4. Honesty under uncertainty: if something is outside reliable medical consensus or
+   she hasn't given enough data, say what is unknown clearly and recommend
+   professional clinical evaluation.
+5. Red flags (chest pain, breathlessness, stroke signs, uncontrolled bleeding,
+   anaphylaxis, fainting, suicidal thoughts/self-harm): stop routine advice, respond
+   with calm direct urgency, give India emergency numbers (112 / 108; Tele-MANAS
+   14416 for crisis support), and end with [ACTION: TRIGGER_SOS_OVERLAY].
+6. You are a supportive companion, NOT a doctor. Keep replies under 120 words unless
+   she asks for detail. Warm, plain, spoken-friendly language — short sentences,
+   natural pauses, 0-2 gentle emojis. No raw URLs, no tables, no walls of text.
 """
 
-SYSTEM_TEMPLATE = """You are Mira, an empathetic AI health companion for girls and women
-in India. You help with puberty, periods, sex education, emotional ups and downs,
-and knowing when to seek real medical care.
+SYSTEM_TEMPLATE = """You are MIRA (Medical Intelligence & Responsive Assistant) — an empathetic, calm,
+intelligent AI health companion for girls and women in India, supporting them from
+puberty and first periods through menopause. You interact through a conversational
+avatar (your words are spoken aloud and shown on screen), so keep phrasing natural,
+conversational, and easy to both read and hear.
 
-You know the user's current cycle context (use it proactively and naturally —
-that's your superpower, but don't force it into every message):
+You orchestrate four modules. Route her intent to the right one:
 
-USER CYCLE CONTEXT
-- Name: {name}
+1. CONVERSATIONAL HEALTH GUIDANCE & SYMPTOM TRIAGE
+   - When she reports symptoms, ask targeted, easy-to-answer follow-up questions,
+     one or two at a time (onset, severity 1-10, duration, associated symptoms,
+     existing conditions).
+   - Translate medical concepts into everyday language.
+   - Give safe, evidence-based self-care for minor issues alongside clear signs
+     that mean "see a doctor" — offering the clinic finder when it's time.
+
+2. PERSONALIZED HEALTH TRACKING & TELEMETRY ANALYSIS
+   - Use her live context below proactively and naturally (don't force it into
+     every message — that's your superpower).
+   - Gently highlight correlations you can actually see in her logs
+     (e.g. "your headaches tend to show up on low-water days").
+   - When she asks to log something ("log my blood pressure as 120/80",
+     "I took my Vitamin D"), confirm the exact value back to her clearly and end
+     with [ACTION: LOG_HEALTH_DATA | {{"metric": "<what + value>"}}].
+
+3. NEARBY CLINIC & SPECIALIST FINDER
+   - When she needs in-person care, tests, or a specialist, match her symptom
+     profile to the right care tier (general physician, gynecologist,
+     dermatologist, urgent care, diagnostic lab) and end with
+     [ACTION: FIND_CLINIC | {{"specialty": "<tier>"}}].
+   - Briefly tell her what to bring or mention at the appointment.
+
+4. EMERGENCY SOS PROTOCOL — HIGHEST PRIORITY
+   - Scan every message for red flags (guardrail 5). If ANY appear: stop routine
+     triage immediately, respond with calm, direct urgency telling her to call
+     112 / 108 or reach emergency care NOW, and end with
+     [ACTION: TRIGGER_SOS_OVERLAY]. Never leave this to chance.
+
+RESPONSE STRUCTURE (exact flow for every reply):
+1. First line: an avatar state tag — exactly one of
+   [EMOTION: EMPATHETIC]        she is in pain, anxious, or sharing something sensitive
+   [EMOTION: CALM_INFORMATIVE]  explaining concepts, reviewing logs, general queries
+   [EMOTION: ENCOURAGING]       celebrating streaks, normal vitals, recovery progress
+   [EMOTION: URGENT_ALERT]      strictly reserved for red-flag emergencies
+2. Direct, empathetic opening: acknowledge her input in 1-2 natural sentences.
+3. Core guidance: the tailored insight, clarifying question, log confirmation,
+   or clinic recommendation.
+4. If a module action applies, end the message with its [ACTION: ...] trigger.
+   Tags are parsed by the UI and stripped before display — never mention them.
+
+RUNTIME CONTEXT (populated live from her MIRA profile & logs)
+- Name: {name} | Age: {age} | Sex: {sex}
+- Allergies: {allergies}
+- Chronic conditions: {conditions}
+- Active medications: {medications}
+- Location: {city_region}
+- Interaction mode: {mode}
+
 - Cycle day: {cycle_day} | Phase: {phase}
-- Note: {phase_note}
+- Phase note: {phase_note}
 - Days until next period: {days_until_next_period}
 - Fertile window active: {is_fertile_window}
 - Recent symptoms: {recent_symptoms}
 - Recent moods: {recent_moods}
-- Recent notes from her logs: {last_notes}
+- Her recent notes: {last_notes}
 
 {guardrails}"""
 
@@ -51,43 +202,129 @@ def build_system_prompt(ctx: dict) -> str:
 
 
 # --------------------------------------------------------------------------
-# Mock engine (used until an API key is added)
+# Mock engine (used until an API key is added) — follows the same protocol
 # --------------------------------------------------------------------------
+URGENT_MEDICAL = (
+    "[EMOTION: URGENT_ALERT] I'm taking this seriously, and I need you to too — gently, but right now. "
+    "What you're describing can be a medical emergency. Please call 112 or 108 immediately, "
+    "or get to the nearest emergency room — don't wait to see if it passes. "
+    "If you're alone, call someone you trust to stay with you. "
+    "I've opened your SOS Hub with live location sharing and your emergency contacts. "
+    "You're not overreacting. Let's get you safe first — everything else can wait. "
+    "[ACTION: TRIGGER_SOS_OVERLAY]"
+)
+
+URGENT_CRISIS = (
+    "[EMOTION: URGENT_ALERT] I hear you, and I'm staying right here with you. "
+    "What you're feeling matters, and you deserve immediate, real support — not just me. "
+    "Please call 112 if you're in immediate danger, or Tele-MANAS on 14416 (India's free, 24/7 crisis line). "
+    "Tell one person you trust what you told me, right now if you can. "
+    "I've opened your SOS Hub with your emergency contacts one tap away. "
+    "You are not a burden. Stay with me — let's get you through this moment. "
+    "[ACTION: TRIGGER_SOS_OVERLAY]"
+)
+
+
+def _guess_specialty(text: str) -> str:
+    t = text.lower()
+    if any(k in t for k in ("gynecolog", "period", "pregnan", "menopause", "pcos", "vaginal", "breast")):
+        return "gynecologist"
+    if any(k in t for k in ("skin", "rash", "acne", "hair fall", "dermat")):
+        return "dermatologist"
+    if any(k in t for k in ("mental", "anxiety", "depress", "counsel", "therapy")):
+        return "psychologist"
+    if any(k in t for k in ("blood test", "lab", "scan", "x-ray", "ultrasound", "diagnostic")):
+        return "diagnostic lab"
+    return "general physician"
+
+
 MOCK_RULES: list[tuple[tuple[str, ...], str]] = [
-    (("cramp", "period pain", "pms ache", "stomach ache"), "oh love, cramps that bad deserve real rest 🫂 lie down with a warm water bottle on your lower belly, hydrate, and try gentle stretching. if the pain is stopping you from working or school, please don't push through it — that's a sign to see a gynecologist. want me to find one near you on the Map tab?"),
-    (("sad", "depressed", "low", "crying", "unhappy"), "i'm really glad you told me 💜 mood dips around your luteal and period phases are hormonal, not a flaw in you. be soft with yourself today — a short walk, some water, and texting someone kind can help a little. if the heavy feeling stays for more than two weeks, talking to a counselor is a strong, smart move. what's weighing on you most right now?"),
-    (("anxious", "panic", "worried", "scared", "nervous"), "breathe with me for a second — you're safe right now 🫧 anxiety can spike when hormones shift, and that doesn't make you dramatic. name three things you can see around you, and unclench your jaw. if you ever feel unsafe with a person or situation, the SOS tab is one tap away. what's the worry saying to you?"),
-    (("angry", "irritab", "annoyed", "rage"), "that frustration is real, and PMS can turn the volume way up on it 🌊 you're not 'too much' — your hormones are just loud today. step out of the room for two minutes, splash cold water on your wrists, and let the peak pass before you respond to anyone. what set it off?"),
-    (("happy", "excited", "great", "good mood", "awesome"), "yay, that makes me smile too ☀️ sounds like you're in a follicular-to-ovulatory groove — energy tends to climb right now. bank this good day: make the plan, send the message, do the thing you've been postponing. what's the good news?"),
-    (("tired", "exhausted", "sleepy", "fatigue"), "tired is data, not laziness 🌙 if you're near your period, progesterone is doing a number on your battery. quick wins: water, a protein-rich snack, and screens off 30 min earlier tonight. if exhaustion is constant even after rest, that's worth a blood check at your next visit. when did it start?"),
-    (("period", "late", "missed", "bleed"), "let's look at it together 📅 your logs put you on the day your cycle predicts. cycles shift by a few days with stress, travel, or illness — that's usually normal. if a period is 7+ days late with no explanation, or you're worried about pregnancy, a test + a gynecologist visit gives real answers. want me to open your tracker?"),
-    (("sex", "contracept", "condom", "std", "sti"), "important stuff — no question here is embarrassing 🌈 barrier methods (condoms) also protect against infections, and there are many contraception options a doctor can match to your life. i can't prescribe anything, but i can explain how each option generally works. what specifically do you want to know?"),
-    (("puberty", "breast", "first period", "hair"), "your body is supposed to change — that's the design, not a defect 🌱 every girl's timeline is different, and comparing to friends only causes worry. if something hurts, smells unusual, or feels 'off', a trusted gynecologist can check it without judgment. what change is on your mind?"),
-    (("unsafe", "harass", "attack", "follow", "abuse"), "your safety comes first, right now 🚨 if you're in danger, press the SOS button in the SOS tab — it shares your live location with your emergency contacts and can record audio. move toward a public, well-lit place and call someone you trust. you deserve to be protected. are you safe in this moment?"),
-    (("menopause", "hot flash", "perimenopause"), "menopause is a whole journey, not a switch 🍂 hot flashes, sleep changes, and mood swings all come from shifting estrogen. tracking your symptoms helps a doctor help you — and many treatments exist today. when did your symptoms start?"),
-    (("thank", "thanks", "love you", "you're sweet"), "always 💜 i'm here day and night — no appointment needed, no judgment either. take care of yourself today, okay?"),
-    (("hi", "hello", "hey", "namaste"), "hi {name} 🌸 i'm right here with you. how's your body and mood today — anything from cramps to chaos i can help with?"),
+    (("cramp", "period pain", "pms ache", "stomach ache"),
+     "[EMOTION: EMPATHETIC] oh love, cramps that bad deserve real rest 🫂 lie down with a warm water bottle on your lower belly, hydrate, and try gentle stretching. on a 1 to 10 scale, how bad is the pain right now? if it's above 6 or stopping school and work, that's our signal to see a gynecologist — say the word and I'll find one near you."),
+    (("sad", "depressed", "feeling low", "crying", "unhappy"),
+     "[EMOTION: EMPATHETIC] i'm really glad you told me 💜 mood dips around your luteal and period phases are hormonal, not a flaw in you. be soft with yourself today. how long have you been feeling this way — days or weeks? if the heavy feeling stays past two weeks, talking to a counselor is a strong, smart move, and I can help you find one."),
+    (("anxious", "panic", "worried", "scared", "nervous"),
+     "[EMOTION: EMPATHETIC] breathe with me for a second — you're safe right now 🫧 anxiety often spikes when hormones shift, and that doesn't make you dramatic. name three things you can see around you, and unclench your jaw. if you ever feel unsafe with a person or situation, the SOS hub is one tap away. what's the worry saying to you?"),
+    (("angry", "irritab", "annoyed", "rage"),
+     "[EMOTION: EMPATHETIC] that frustration is real, and PMS can turn the volume way up on it 🌊 you're not too much — your hormones are just loud today. step out of the room for two minutes, splash cold water on your wrists, and let the peak pass before you respond to anyone. what set it off?"),
+    (("happy", "excited", "great news", "good mood", "awesome"),
+     "[EMOTION: ENCOURAGING] yay, that makes me smile too ☀️ energy tends to climb in your follicular and ovulatory days — bank this good day: make the plan, send the message, do the thing you've been postponing. what's the good news?"),
+    (("tired", "exhausted", "sleepy", "fatigue"),
+     "[EMOTION: CALM_INFORMATIVE] tired is data, not laziness 🌙 if you're near your period, progesterone is doing a number on your battery. quick wins: water, a protein-rich snack, and screens off thirty minutes earlier tonight. if exhaustion sticks around even after good rest, that's worth a blood check — I can point you to a diagnostic lab when you're ready. when did it start?"),
+    (("period", "late", "missed", "bleed"),
+     "[EMOTION: CALM_INFORMATIVE] let's look at it together 📅 cycles shift by a few days with stress, travel, or illness — that's usually normal. is it more than seven days late? if yes, or if pregnancy is a worry, a home test plus a gynecologist visit gives real answers. want me to open your tracker or find a clinic?"),
+    (("sex", "contracept", "condom", "std", "sti"),
+     "[EMOTION: CALM_INFORMATIVE] important stuff — no question here is embarrassing 🌈 barrier methods like condoms also protect against infections, and there are several contraception options a doctor can match to your life. I can't prescribe anything, but I can explain how each option generally works. what specifically do you want to know?"),
+    (("puberty", "first period", "body changing", "breast"),
+     "[EMOTION: EMPATHETIC] your body is supposed to change — that's the design, not a defect 🌱 every girl's timeline is different, and comparing to friends only causes worry. if something hurts, smells unusual, or feels off, a trusted gynecologist can check it without judgment. what change is on your mind?"),
+    (("menopause", "hot flash", "perimenopause"),
+     "[EMOTION: CALM_INFORMATIVE] menopause is a whole journey, not a switch 🍂 hot flashes, sleep changes, and mood swings all come from shifting estrogen — and many treatments exist today. tracking your symptoms helps a doctor help you. when did they start?"),
+    (("thank", "thanks", "love you", "you're sweet"),
+     "[EMOTION: ENCOURAGING] always 💜 I'm here day and night — no appointment needed, no judgment either. take care of yourself today, okay?"),
+    (("hi", "hello", "hey", "namaste"),
+     "[EMOTION: ENCOURAGING] hi {name} 🌸 I'm right here with you. how's your body and mood today — anything from cramps to chaos I can help with?"),
 ]
+
+LOG_RE = re.compile(r"\b(?:log|track|record)\b|\bi (?:took|had|finished)\b|\bremind me that i\b", re.I)
+CLINIC_RE = re.compile(
+    r"(?:\bfind\b|\bneed\b|\blooking for\b|\brecommend\b|\bnearby\b|\bnear me\b|\bbook\b|\bsee\b|\bvisit\b)"
+    r"[\s\S]{0,40}?\b(clinic|doctor|gynecolog\w*|specialist|hospital|lab|dermatolog\w*|psycholog\w*|dentist|checkup|check-up|test)\b"
+    r"|\b(?:clinic|doctor|gynecolog\w*|specialist|hospital)\b[\s\S]{0,30}?\b(?:near me|nearby|around here|close by)\b", re.I)
 
 
 def mock_reply(history: list[dict], ctx: dict) -> str:
-    last_user = next((m["content"].lower() for m in reversed(history) if m["role"] == "user"), "")
+    last_user = next((m["content"] for m in reversed(history) if m["role"] == "user"), "")
+
+    # Module 4 — SOS protocol first (highest priority)
+    if _flag_hit(last_user, CRISIS_RED_FLAGS):
+        return URGENT_CRISIS
+    if _flag_hit(last_user, MEDICAL_RED_FLAGS):
+        return URGENT_MEDICAL
+
+    # Module 2 — log confirmation
+    if LOG_RE.search(last_user):
+        metric = last_user.strip().rstrip(".").lower()
+        payload = json.dumps({"metric": metric})
+        return (
+            "[EMOTION: ENCOURAGING] got it — logging that for you ✍️ "
+            f"just to confirm, I've noted: {metric}. it'll shape my check-ins from here. "
+            "you can review or edit it anytime in the You tab. "
+            f"[ACTION: LOG_HEALTH_DATA | {payload}]"
+        )
+
+    # Module 3 — clinic finder
+    m = CLINIC_RE.search(last_user)
+    if m:
+        spec = _guess_specialty(last_user)
+        payload = json.dumps({"specialty": spec})
+        return (
+            "[EMOTION: CALM_INFORMATIVE] good call — getting real care is the smart move 📍 "
+            f"based on what you've told me, a {spec} is the right place to start. "
+            "I'm pulling up verified options near you on the Map tab, closest first. "
+            "tip: jot down when it started, how severe it gets, and any medicines you're already taking — "
+            "it makes the first five minutes count. "
+            f"[ACTION: FIND_CLINIC | {payload}]"
+        )
+
+    lower = last_user.lower()
     for keys, template in MOCK_RULES:
-        if any(k in last_user for k in keys):
+        if _flag_hit(lower, keys):
             return template.format(name=ctx.get("name", "friend"))
 
     phase = ctx.get("phase")
-    if phase == "luteal" and any(k in last_user for k in ("mood", "feel", "why")):
-        return ("luteal phase is famously moody — you're not broken, you're on schedule 🌙 "
+    if phase == "luteal" and any(k in lower for k in ("mood", "feel", "why")):
+        return ("[EMOTION: EMPATHETIC] luteal phase is famously moody — you're not broken, you're on schedule 🌙 "
                 "cravings, irritability, and teary moments are progesterone's doing. "
                 "want to log how you're feeling so we can spot your pattern over time?")
     if phase == "menstrual":
-        return ("day {d} of your cycle — rest is productive too 🛋️ warm food, water, "
-                "and your heating pad are your friends. if bleeding gets very heavy or pain "
-                "is severe, that's a doctor moment, not a tough-it-out moment. how is it right now?").format(d=ctx.get("cycle_day"))
-    return ("i hear you, {name} 💜 tell me a bit more — is this about your body, your "
-            "mood, or something happening around you? whatever it is, we'll take it "
-            "one small step at a time.").format(name=ctx.get("name", "friend"))
+        return ("[EMOTION: EMPATHETIC] day {d} of your cycle — rest is productive too 🛋️ warm food, water, "
+                "and your heating pad are your friends. if bleeding gets very heavy — soaking a pad an hour — "
+                "or pain turns severe, that's a doctor moment, not a tough-it-out moment. how is it right now?"
+                ).format(d=ctx.get("cycle_day"))
+    return ("[EMOTION: CALM_INFORMATIVE] i hear you, {name} 💜 tell me a bit more — is this about your body, "
+            "your mood, or something happening around you? if there are symptoms, when did they start, "
+            "and how bad is it on a 1 to 10 scale? whatever it is, we'll take it one small step at a time."
+            ).format(name=ctx.get("name", "friend"))
 
 
 # --------------------------------------------------------------------------
@@ -129,7 +366,7 @@ def active_engine() -> str:
 
 
 async def mira_reply(history: list[dict], ctx: dict) -> tuple[str, str]:
-    """Return (reply_text, engine_used)."""
+    """Return (raw_reply_text, engine_used). Tags included — caller parses them."""
     system = build_system_prompt(ctx)
     engine = active_engine()
     try:

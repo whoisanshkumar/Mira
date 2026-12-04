@@ -35,12 +35,41 @@ export default function Profile({ user, shared, setShared, showToast }) {
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [settings, setSettings] = useState({ biometric: true, blur: true, proactive: true });
+  const [profile, setProfile] = useState({ age: "", sex: "", allergies: "", conditions: "", medications: "" });
+  const [savingProfile, setSavingProfile] = useState(false);
 
   const load = () => {
     api.get("/cycle/predictions").then((p) => { setPred(p); setShared((s) => ({ ...s, predictions: p })); }).catch(() => {});
     api.get("/cycle/logs").then(setLogs).catch(() => {});
+    api.get("/auth/me").then((u) => {
+      setProfile({
+        age: u.age ?? "",
+        sex: u.sex || "",
+        allergies: (u.allergies || []).join(", "),
+        conditions: (u.conditions || []).join(", "),
+        medications: (u.medications || []).join(", "),
+      });
+    }).catch(() => {});
   };
   useEffect(load, []);
+
+  async function saveProfile() {
+    setSavingProfile(true);
+    try {
+      await api.patch("/auth/me", {
+        age: profile.age ? Number(profile.age) : null,
+        sex: profile.sex || null,
+        allergies: profile.allergies.split(",").map((s) => s.trim()).filter(Boolean),
+        conditions: profile.conditions.split(",").map((s) => s.trim()).filter(Boolean),
+        medications: profile.medications.split(",").map((s) => s.trim()).filter(Boolean),
+      });
+      showToast("💜 Saved — Mira will tailor check-ins with this");
+    } catch {
+      showToast("Couldn't save your profile");
+    } finally {
+      setSavingProfile(false);
+    }
+  }
 
   const toggle = (arr, set, v) =>
     set(arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
@@ -150,6 +179,54 @@ export default function Profile({ user, shared, setShared, showToast }) {
 
         <button className="btn" style={{ width: "100%", marginTop: 14 }} onClick={saveLog} disabled={saving}>
           {saving ? "Saving…" : "Save log"}
+        </button>
+      </div>
+
+      {/* health profile — feeds MIRA's AI context */}
+      <div className="card log-panel">
+        <div className="sec">
+          <div className="log-label">Health profile</div>
+          <p className="sub" style={{ fontSize: 11.5, marginTop: 4 }}>
+            Allergies, conditions &amp; medicines here are what Mira considers in every chat —
+            e.g. before discussing any medicine or remedy.
+          </p>
+        </div>
+        <div className="sec">
+          <div className="log-label">Age</div>
+          <input className="input" type="number" min="1" max="120" value={profile.age}
+            onChange={(e) => setProfile((p) => ({ ...p, age: e.target.value }))} placeholder="e.g. 24" />
+        </div>
+        <div className="sec">
+          <div className="log-label">Sex</div>
+          <div className="chips">
+            {["female", "male", "intersex", "prefer not to say"].map((s) => (
+              <button key={s} className={`chip ${profile.sex === s ? "on" : "plain"}`}
+                onClick={() => setProfile((p) => ({ ...p, sex: p.sex === s ? "" : s }))}>
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="sec">
+          <div className="log-label">Allergies</div>
+          <input className="input" value={profile.allergies}
+            onChange={(e) => setProfile((p) => ({ ...p, allergies: e.target.value }))}
+            placeholder="comma-separated, e.g. penicillin, peanuts" />
+        </div>
+        <div className="sec">
+          <div className="log-label">Chronic conditions</div>
+          <input className="input" value={profile.conditions}
+            onChange={(e) => setProfile((p) => ({ ...p, conditions: e.target.value }))}
+            placeholder="e.g. PCOS, thyroid, asthma" />
+        </div>
+        <div className="sec">
+          <div className="log-label">Active medications</div>
+          <input className="input" value={profile.medications}
+            onChange={(e) => setProfile((p) => ({ ...p, medications: e.target.value }))}
+            placeholder="e.g. Vitamin D, iron tablets" />
+        </div>
+        <button className="btn" style={{ width: "100%", marginTop: 14 }} onClick={saveProfile} disabled={savingProfile}>
+          {savingProfile ? "Saving…" : "Save profile"}
         </button>
       </div>
 

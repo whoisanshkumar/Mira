@@ -20,8 +20,23 @@ class UserOut(BaseModel):
     email: str
     name: str
     avatar_style: str
+    age: int | None = None
+    sex: str | None = None
+    allergies: list[str] = []
+    conditions: list[str] = []
+    medications: list[str] = []
 
     model_config = {"from_attributes": True}
+
+
+class ProfileUpdateIn(BaseModel):
+    """PATCH /auth/me — health profile fields MIRA injects into its context."""
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    age: int | None = Field(default=None, ge=1, le=120)
+    sex: str | None = Field(default=None, max_length=20)
+    allergies: list[str] | None = None
+    conditions: list[str] | None = None
+    medications: list[str] | None = None
 
 
 class TokenOut(BaseModel):
@@ -75,6 +90,8 @@ class ChatOut(BaseModel):
     reply: str
     engine: str  # openai | anthropic | mock
     context_used: dict = {}
+    emotion: str | None = None  # EMPATHETIC | CALM_INFORMATIVE | ENCOURAGING | URGENT_ALERT
+    action: dict | None = None  # {"type": "TRIGGER_SOS_OVERLAY", "payload": {...}}
 
 
 class ChatMessageOut(BaseModel):
