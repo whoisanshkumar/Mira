@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mira — Your Health Companion</title>
+    <meta name="description" content="Mira: empathetic AI companion, edtech & telehealth, clinic map, SOS safety and cycle tracking for girls and women." />
+    <style>
+      /* Boot fallback — visible even if JS fails or never arrives */
+      #mira-fallback {
+        position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        font-size: 15px; font-weight: 600; color: #7c3aed; background: #fff9f5; text-align: center;
+        padding: 24px; z-index: 9999;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div id="mira-fallback">💜 Loading Mira…</div>
+    </div>
+    <script>
+      // Runs before any module script: catch boot crashes instead of showing a blank page.
+      window.__miraBooted = false;
+      window.addEventListener("error", function (e) {
+        if (window.__miraBooted) return;
+        var el = document.getElementById("mira-fallback");
+        if (el) {
+          el.style.color = "#b91c1c";
+          el.textContent = "Mira hit a startup error: " + (e.message || "unknown") + " — please tell the developer this message.";
+        }
+      });
+      setTimeout(function () {
+        if (!window.__miraBooted) {
+          var el = document.getElementById("mira-fallback");
+          if (el) el.textContent = "Mira is taking longer than usual to load… check the browser console for details.";
+        }
+      }, 5000);
+    </script>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

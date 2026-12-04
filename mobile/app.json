@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "Mira",
+    "slug": "mira",
+    "version": "1.0.0",
+    "scheme": "mira",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.mira.companion",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Mira uses your location only to share with trusted contacts during an SOS alert and to find nearby clinics."
+      }
+    },
+    "android": {
+      "package": "app.mira.companion",
+      "permissions": ["ACCESS_FINE_LOCATION", "RECORD_AUDIO"]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Mira uses your location only during an SOS alert and for nearby clinic search."
+        }
+      ]
+    ]
+  }
+}

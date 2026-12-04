@@ -1,0 +1,2 @@
+# Optional: PostgreSQL driver for production / docker-compose
+psycopg2-binary>=2.9.10
