@@ -1,5 +1,10 @@
 // API client — auto-logs-in the demo account, attaches bearer token.
 
+// When the web demo and the API deploy to separate origins (e.g. Vercel:
+// VITE_API_URL=https://mira-api.vercel.app), calls go there; otherwise they
+// stay same-origin relative and hit the Vite dev proxy in local dev.
+const API_BASE = (import.meta?.env?.VITE_API_URL || "").replace(/\/+$/, "");
+
 // localStorage throws SecurityError in sandboxed preview iframes (opaque origin).
 // Never let storage kill the app: fall back to in-memory.
 const memory = {};
@@ -21,7 +26,7 @@ let cachedUser = null;
 try { cachedUser = JSON.parse(store.get("mira_user") || "null"); } catch { cachedUser = null; }
 
 async function login() {
-  const res = await fetch("/api/auth/login", {
+  const res = await fetch(`${API_BASE}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
@@ -37,7 +42,7 @@ async function login() {
 
 async function request(path, options = {}) {
   if (!token) await login();
-  const res = await fetch(`/api${path}`, {
+  const res = await fetch(`${API_BASE}/api${path}`, {
     ...options,
     headers: {
       "Content-Type": "application/json",

@@ -3,8 +3,26 @@ from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from app.core.config import settings
 
-connect_args = {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
-engine = create_engine(settings.database_url, connect_args=connect_args)
+
+def _normalize_database_url(url: str) -> str:
+    """Accept postgres:// / postgresql:// URLs (Supabase/Heroku style) and route
+    them through the psycopg2 driver, which SQLAlchemy needs spelled out."""
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg2://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg2://" + url[len("postgresql://"):]
+    return url
+
+
+DATABASE_URL = _normalize_database_url(settings.database_url)
+
+if DATABASE_URL.startswith("sqlite"):
+    engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+else:
+    # Serverless-friendly Postgres (Supabase pooler): keep the pool small,
+    # recycle connections before the gateway's idle timeout, and drop dead ones.
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_recycle=240, pool_size=3, max_overflow=5)
+
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
