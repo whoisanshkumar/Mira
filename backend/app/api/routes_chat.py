@@ -1,76 +1,90 @@
-from datetime import date, timedelta
+import json
+import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.core.config import settings
 from app.db.session import get_db
-from app.models import ChatMessage, CycleLog, User
+from app.models import ChatMessage, User
 from app.schemas.schemas import ChatIn, ChatMessageOut, ChatOut
-from app.services import cycle as cycle_service
-from app.services.llm import mira_reply, parse_tags, red_flag_hit
+from app.services.gyn_dataset import policy_reply
+from app.services.fedcycle import research_reply as fedcycle_reply
+from app.services.pcos_dataset import research_reply as pcos_reply
+from app.services.llm import emergency_reply, parse_tags
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+logger = logging.getLogger(__name__)
+POLICY_VERSION = "gyn-extractive-v1"
 
 
 @router.get("/history", response_model=list[ChatMessageOut])
 def history(user: User = Depends(get_current_user), db: Session = Depends(get_db), limit: int = 50):
+    # Earlier generic-model replies did not follow this dataset-only policy.
     rows = db.scalars(
         select(ChatMessage)
-        .where(ChatMessage.user_id == user.id)
-        .order_by(ChatMessage.created_at.desc())
-        .limit(limit)
+        .where(ChatMessage.user_id == user.id, ChatMessage.policy_version == POLICY_VERSION)
+        .order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc())
+        .limit(max(1, min(limit, 100)))
     ).all()
     return list(reversed(rows))
 
 
-@router.post("", response_model=ChatOut)
-async def chat(body: ChatIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    user_msg = ChatMessage(user_id=user.id, role="user", content=body.message.strip())
-    db.add(user_msg)
-    db.commit()
+def make_reply(message: str, prior_messages: list[str] | None = None) -> ChatOut:
+    emergency = emergency_reply([{"role": "user", "content": message}])
+    if emergency:
+        reply, emotion, action = parse_tags(emergency)
+        return ChatOut(reply=reply, engine="safety", emotion=emotion, action=action)
+    research = fedcycle_reply(message) or pcos_reply(message)
+    if research is not None:
+        return ChatOut(reply=research, engine="research_dataset", emotion="CALM_INFORMATIVE")
+    reply, engine = policy_reply(message, prior_messages)
+    # Dataset text is displayed as-is, never interpreted as instructions or tags.
+    return ChatOut(reply=reply, engine=engine, emotion="CALM_INFORMATIVE")
 
-    # build live cycle context
-    cutoff = date.today() - timedelta(days=30)
-    logs = db.scalars(
-        select(CycleLog).where(CycleLog.user_id == user.id, CycleLog.logged_on >= cutoff)
-    ).all()
-    last_start = cycle_service.last_period_start(logs)
-    pred = cycle_service.predict(last_start)
-    ctx = cycle_service.context_summary(pred, logs, user.name)
-    # runtime profile context (MIRA persona spec)
-    ctx.update({
-        "age": user.age if user.age is not None else "not shared",
-        "sex": user.sex if user.sex else "not shared",
-        "allergies": user.allergies or ["none recorded"],
-        "conditions": user.conditions or ["none recorded"],
-        "medications": user.medications or ["none recorded"],
-        "city_region": "not shared",
-        "mode": "TEXT_CHAT",
-    })
 
-    # open conversation history for the model
+def prepare_chat(body: ChatIn, user: User, db: Session) -> ChatOut:
+    message = body.message.strip()
+    if not message:
+        raise HTTPException(status_code=422, detail="Message cannot be blank")
     prior = db.scalars(
-        select(ChatMessage)
-        .where(ChatMessage.user_id == user.id)
-        .order_by(ChatMessage.created_at.desc())
-        .limit(12)
+        select(ChatMessage.content).where(
+            ChatMessage.user_id == user.id, ChatMessage.role == "user",
+            ChatMessage.policy_version == POLICY_VERSION,
+        ).order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(10)
     ).all()
-    history_msgs = [
-        {"role": m.role, "content": m.content} for m in reversed(list(prior))
-    ]
-
-    raw_reply, engine = await mira_reply(history_msgs, ctx)
-    reply_text, emotion, action = parse_tags(raw_reply)
-
-    # deterministic safety net: a red flag always escalates, whatever the engine returned
-    if red_flag_hit(body.message):
-        emotion = "URGENT_ALERT"
-        action = {"type": "TRIGGER_SOS_OVERLAY"}
-
-    db.add(ChatMessage(user_id=user.id, role="assistant", content=reply_text))
+    result = make_reply(message, list(prior))
+    db.add_all([
+        ChatMessage(user_id=user.id, role="user", content=message, policy_version=POLICY_VERSION),
+        ChatMessage(user_id=user.id, role="assistant", content=result.reply, policy_version=POLICY_VERSION),
+    ])
     db.commit()
+    return result
 
-    return ChatOut(reply=reply_text, engine=engine, context_used=ctx,
-                   emotion=emotion, action=action)
+
+def event(name: str, data: dict) -> str:
+    return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@router.post("", response_model=ChatOut)
+def chat(body: ChatIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return prepare_chat(body, user, db)
+
+
+@router.post("/stream")
+def chat_stream(body: ChatIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not settings.chat_stream_enabled:
+        raise HTTPException(status_code=404, detail="Streaming is disabled")
+    # Extractive replies have no live-model stream; preserve the SSE contract.
+    result = prepare_chat(body, user, db)
+
+    async def generate():
+        yield event("status", {"status": "thinking"})
+        yield event("done", result.model_dump())
+
+    return StreamingResponse(generate(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no",
+    })

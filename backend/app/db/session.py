@@ -35,7 +35,18 @@ def ensure_schema(engine) -> None:
     from sqlalchemy import inspect, text
 
     insp = inspect(engine)
-    if "users" not in insp.get_table_names():
+    tables = insp.get_table_names()
+    # Ensure the synthetic dataset is not exposed through Supabase REST.
+    # No public policies are installed; the API database owner can read it.
+    if engine.dialect.name == "postgresql" and "synthetic_questionnaire_datasets" in tables:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE synthetic_questionnaire_datasets ENABLE ROW LEVEL SECURITY"))
+    if "chat_messages" in tables:
+        chat_columns = {c["name"] for c in insp.get_columns("chat_messages")}
+        if "policy_version" not in chat_columns:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE chat_messages ADD COLUMN policy_version VARCHAR(30)"))
+    if "users" not in tables:
         return
     existing = {c["name"] for c in insp.get_columns("users")}
     additions = {
@@ -49,6 +60,9 @@ def ensure_schema(engine) -> None:
         for col, ddl in additions.items():
             if col not in existing:
                 conn.execute(text(ddl))
+        # Legacy rows predate the JSON columns. Keep response schemas valid.
+        for col in ("allergies", "conditions", "medications"):
+            conn.execute(text(f"UPDATE users SET {col} = '[]' WHERE {col} IS NULL"))
 
 
 class Base(DeclarativeBase):

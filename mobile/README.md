@@ -1,6 +1,6 @@
 # Mira Mobile (React Native · Expo)
 
-The production mobile app from the blueprint: **React Native (Expo), expo-router tabs**,
+A demo mobile app based on the blueprint: **React Native (Expo), expo-router tabs**,
 mirroring the five core pillars.
 
 ## Run it
@@ -29,9 +29,9 @@ Demo login is automatic: `demo@mira.app / mira1234`.
 | ---------------- | ------------------------------- |
 | `app/(tabs)/index.tsx`  | AI Avatar Companion (chat + cycle context) |
 | `app/(tabs)/learn.tsx`  | EdTech reels + telehealth booking |
-| `app/(tabs)/map.tsx`    | Nearest clinics directory (Mira Verified) |
-| `app/(tabs)/sos.tsx`    | SOS Pad, live location, trusted circle |
-| `app/(tabs)/profile.tsx`| Cycle tracker, symptom logs, privacy settings |
+| `app/(tabs)/map.tsx`    | Google Maps search (optional location) |
+| `app/(tabs)/sos.tsx`    | Demo-only SOS records and trusted-circle storage; no alerts sent |
+| `app/(tabs)/profile.tsx`| Cycle tracker and symptom logs; no biometric privacy controls |
 
 ## Production upgrades planned (Phase 2+)
 
@@ -40,3 +40,5 @@ Demo login is automatic: `demo@mira.app / mira1234`.
 - Rive (`rive-react-native`) or Ready Player Me for the 3D avatar
 - Mux player for educational reels; 100ms/Agora for telehealth video
 - Clerk/Auth0 biometric lock; field-level encryption for cycle & chat logs
+
+The demo account is shared. SOS does not notify contacts, dispatch help, share live location, record audio, or submit reports. Consultation records do not create real appointments. Do not enter sensitive information.

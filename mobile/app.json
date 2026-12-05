@@ -11,12 +11,12 @@
       "supportsTablet": true,
       "bundleIdentifier": "app.mira.companion",
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "Mira uses your location only to share with trusted contacts during an SOS alert and to find nearby clinics."
+        "NSLocationWhenInUseUsageDescription": "Mira uses your location, if you opt in, to find nearby clinics."
       }
     },
     "android": {
       "package": "app.mira.companion",
-      "permissions": ["ACCESS_FINE_LOCATION", "RECORD_AUDIO"]
+      "permissions": ["ACCESS_FINE_LOCATION"]
     },
     "web": {
       "bundler": "metro",
@@ -27,7 +27,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Mira uses your location only during an SOS alert and for nearby clinic search."
+          "locationWhenInUsePermission": "Mira uses your location, if you opt in, to find nearby clinics."
         }
       ]
     ]

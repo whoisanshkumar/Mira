@@ -34,9 +34,12 @@ export default function Profile({ user, shared, setShared, showToast }) {
   const [mood, setMood] = useState(null);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
-  const [settings, setSettings] = useState({ biometric: true, blur: true, proactive: true });
   const [profile, setProfile] = useState({ age: "", sex: "", allergies: "", conditions: "", medications: "" });
   const [savingProfile, setSavingProfile] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importPreview, setImportPreview] = useState(null);
+  const [importError, setImportError] = useState("");
+  const [importBusy, setImportBusy] = useState(false);
 
   const load = () => {
     api.get("/cycle/predictions").then((p) => { setPred(p); setShared((s) => ({ ...s, predictions: p })); }).catch(() => {});
@@ -63,7 +66,7 @@ export default function Profile({ user, shared, setShared, showToast }) {
         conditions: profile.conditions.split(",").map((s) => s.trim()).filter(Boolean),
         medications: profile.medications.split(",").map((s) => s.trim()).filter(Boolean),
       });
-      showToast("💜 Saved — Mira will tailor check-ins with this");
+      showToast("Profile saved to the shared demo account");
     } catch {
       showToast("Couldn't save your profile");
     } finally {
@@ -88,7 +91,7 @@ export default function Profile({ user, shared, setShared, showToast }) {
         mood,
         notes: notes.trim() || null,
       });
-      showToast("📝 Logged — Mira will factor this into your check-ins");
+      showToast("Log saved to the shared demo account");
       setIsPeriod(false); setFlow(null); setSymptoms([]); setMood(null); setNotes("");
       load();
     } catch {
@@ -96,6 +99,33 @@ export default function Profile({ user, shared, setShared, showToast }) {
     } finally {
       setSaving(false);
     }
+  }
+
+  async function previewCsv(event) {
+    const file = event.target.files?.[0];
+    setImportPreview(null); setImportText(""); setImportError("");
+    if (!file) return;
+    if (file.size > 1_000_000) { setImportError("Choose a CSV under 1 MB."); return; }
+    setImportBusy(true);
+    try {
+      const text = await file.text();
+      const result = await api.post("/cycle/import/preview", { csv_text: text });
+      setImportText(text); setImportPreview(result);
+    } catch (error) {
+      setImportError(typeof error.message === "string" ? error.message : "Could not read this CSV.");
+    } finally { setImportBusy(false); }
+  }
+
+  async function confirmImport() {
+    setImportBusy(true); setImportError("");
+    try {
+      const result = await api.post("/cycle/import", { csv_text: importText });
+      setImportPreview(null); setImportText("");
+      showToast(`Imported ${result.added} days; ${result.unchanged} already existed.`);
+      load();
+    } catch (error) {
+      setImportError(typeof error.message === "string" ? error.message : "Import failed.");
+    } finally { setImportBusy(false); }
   }
 
   const phase = pred?.phase;
@@ -120,7 +150,7 @@ export default function Profile({ user, shared, setShared, showToast }) {
               {phase ? `${PHASE_EMOJI[phase] || ""} ${phase} phase` : "No cycle data yet"}
             </div>
             <div className="cycle-note">
-              {pred?.has_data ? pred.phase_note : "Log your first period day to unlock predictions, phase insights and proactive AI check-ins."}
+              {pred?.has_data ? pred.phase_note : "Add a recent period day to see estimated cycle insights."}
             </div>
           </div>
         </div>
@@ -129,8 +159,28 @@ export default function Profile({ user, shared, setShared, showToast }) {
             {pred?.next_period ? new Date(pred.next_period).toLocaleDateString([], { day: "numeric", month: "short" }) : "–"}
           </div></div>
           <div><div className="k">In</div><div className="v">{pred?.days_until_next ?? "–"} days</div></div>
-          <div><div className="k">Fertility</div><div className="v">{pred?.is_fertile ? "Window 🌸" : "Low"}</div></div>
+          <div><div className="k">Fertility</div><div className="v">{pred?.has_data ? (pred.is_fertile ? "Est. window" : "Outside est.") : "Unknown"}</div></div>
         </div>
+      </div>
+
+      <p className="sub" style={{ marginTop: 8, fontSize: 11.5 }}>Cycle and fertile-window estimates are approximate and not contraception.</p>
+
+      <div className="card log-panel">
+        <div className="log-label">Import cycle history</div>
+        <p className="sub">Preview a CSV before importing. This demo uses a shared account: do not upload personal health data here unless you accept that other demo users may see it.</p>
+        <label className="btn ghost small" style={{ marginTop: 12 }}>
+          {importBusy ? "Working…" : "Choose CSV"}
+          <input type="file" accept=".csv,text/csv" onChange={previewCsv} disabled={importBusy} style={{ position: "absolute", width: 1, height: 1, opacity: 0 }} />
+        </label>
+        {importError && <p className="chat-error" role="alert">{importError}</p>}
+        {importPreview && <div className="sub" style={{ marginTop: 12 }}>
+          <strong>{importPreview.rows.length} records · {importPreview.period_days} period days</strong>
+          <p>{importPreview.errors.length} invalid rows · {importPreview.warnings_count} records need review</p>
+          <p>Missing end dates import only the start day. Predicted dates are not imported. Existing logs are preserved. Records marked as simulated are rejected.</p>
+          {importPreview.errors.map((e, i) => <p key={`e${i}`}>Row {e.row}: {e.reason}</p>)}
+          {importPreview.rows.filter((r) => r.warnings.length).map((r) => <p key={r.start_date}>{r.start_date}: {r.warnings.join(" ")}</p>)}
+          <button className="btn small" style={{ marginTop: 10 }} disabled={importBusy || !importPreview.rows.length || !!importPreview.errors.length || importPreview.rows.some((r) => r.warnings.some((w) => w.includes("Overlaps")))} onClick={confirmImport}>Confirm import to demo account</button>
+        </div>}
       </div>
 
       {/* log today */}
@@ -187,8 +237,7 @@ export default function Profile({ user, shared, setShared, showToast }) {
         <div className="sec">
           <div className="log-label">Health profile</div>
           <p className="sub" style={{ fontSize: 11.5, marginTop: 4 }}>
-            Allergies, conditions &amp; medicines here are what Mira considers in every chat —
-            e.g. before discussing any medicine or remedy.
+            Stored in the shared demo account. These fields are not automatically sent to the AI or considered in chat. Do not enter sensitive data here.
           </p>
         </div>
         <div className="sec">
@@ -250,27 +299,11 @@ export default function Profile({ user, shared, setShared, showToast }) {
         ))}
       </div>
 
-      {/* settings */}
       <div className="sec-title">Privacy &amp; settings</div>
-      <div className="card" style={{ paddingTop: 4, paddingBottom: 4 }}>
-        {[
-          ["biometric", "Biometric app lock", "Face / fingerprint to open Mira"],
-          ["blur", "Privacy blur", "Hide chat previews in app switcher"],
-          ["proactive", "Proactive care nudges", "Mira checks in based on your cycle"],
-        ].map(([key, title, sub]) => (
-          <div key={key} className="setting-row">
-            <div>
-              <div>{title}</div>
-              <div className="sub" style={{ fontSize: 11.5, fontWeight: 500 }}>{sub}</div>
-            </div>
-            <button className={`switch ${settings[key] ? "on" : ""}`}
-              onClick={() => { setSettings((s) => ({ ...s, [key]: !s[key] })); showToast(`${title} ${settings[key] ? "off" : "on"}`); }} />
-          </div>
-        ))}
-      </div>
+      <div className="card" style={{ padding: 14 }}><p className="sub">Biometric lock, privacy blur and proactive nudges are not implemented in this demo.</p></div>
 
       <p className="sub center" style={{ marginTop: 14, fontSize: 11.5 }}>
-        Field-level encryption for cycle &amp; chat logs · DPDP / HIPAA / GDPR aligned<br />
+        Demo only · Health data is stored in the demo database; do not treat this as private medical care.<br />
         Mira v1.0 · Phase 1 MVP
       </p>
     </div>

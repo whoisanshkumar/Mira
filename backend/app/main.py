@@ -1,10 +1,12 @@
 from contextlib import asynccontextmanager
 
 import fastapi
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
-from app.api import routes_auth, routes_chat, routes_clinics, routes_consults, routes_cycle, routes_sos
+from app.api import routes_auth, routes_chat, routes_clinics, routes_consults, routes_cycle, routes_sos, routes_datasets
 from app.core.config import settings
 from app.db.session import Base, SessionLocal, ensure_schema, engine
 from app.seed import seed
@@ -50,8 +52,22 @@ app.add_middleware(
 def health():
     from app.services.llm import active_engine
 
-    return {"status": "ok", "app": settings.app_name, "llm_engine": active_engine()}
+    return {"status": "ok", "app": settings.app_name, "llm_engine": active_engine(), "chat_mode": "gyn_extractive"}
 
 
-for r in (routes_auth, routes_chat, routes_clinics, routes_consults, routes_cycle, routes_sos):
+@app.get("/api/ready")
+def readiness():
+    """Check the configured DB without disclosing its host or credentials.
+
+    /health is only a liveness check; it doesn't prove database connectivity.
+    """
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
+    return {"status": "ok", "database": engine.dialect.name}
+
+
+for r in (routes_auth, routes_chat, routes_clinics, routes_consults, routes_cycle, routes_sos, routes_datasets):
     app.include_router(r.router, prefix="/api")

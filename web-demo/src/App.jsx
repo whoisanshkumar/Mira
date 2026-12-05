@@ -51,8 +51,7 @@ export default function App() {
         </div>
         <p className="engine-hint">
           Live prototype · FastAPI + React · demo account <b>demo@mira.app / mira1234</b><br />
-          Add <code>OPENAI_API_KEY</code> or <code>ANTHROPIC_API_KEY</code> in{" "}
-          <code>backend/.env</code> to switch the companion from the built-in mock to a real LLM.
+          Chat quotes a configured, reviewed gynecology reference dataset; without one, it cannot answer medical questions.
         </p>
       </aside>
 

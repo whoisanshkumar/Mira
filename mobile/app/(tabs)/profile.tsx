@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api } from "../../lib/api";
 import { phaseEmoji, theme } from "../../lib/theme";
 
@@ -18,7 +18,6 @@ export default function ProfileScreen() {
   const [symptoms, setSymptoms] = useState<string[]>([]);
   const [mood, setMood] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
-  const [settings, setSettings] = useState({ biometric: true, blur: true, proactive: true });
 
   const load = () => {
     api.get<any>("/cycle/predictions").then(setPred).catch(() => {});
@@ -47,7 +46,7 @@ export default function ProfileScreen() {
       });
       setIsPeriod(false); setFlow(null); setSymptoms([]); setMood(null); setNotes("");
       load();
-      alert("📝 Logged — Mira will factor this into your check-ins");
+      alert("Log saved to the shared demo account");
     } catch {
       alert("Couldn't save the log");
     }
@@ -78,7 +77,7 @@ export default function ProfileScreen() {
               {phase ? `${phaseEmoji[phase] || ""} ${phase} phase` : "No cycle data yet"}
             </Text>
             <Text style={styles.phaseNote}>
-              {pred?.has_data ? pred.phase_note : "Log your first period day to unlock predictions and proactive AI check-ins."}
+              {pred?.has_data ? pred.phase_note : "Log a recent period day for approximate cycle estimates."}
             </Text>
           </View>
         </View>
@@ -172,23 +171,9 @@ export default function ProfileScreen() {
         ))}
       </View>
 
-      {/* settings */}
       <Text style={styles.secTitle}>Privacy &amp; settings</Text>
       <View style={styles.card}>
-        {([
-          ["biometric", "Biometric app lock"],
-          ["blur", "Privacy blur"],
-          ["proactive", "Proactive care nudges"],
-        ] as const).map(([key, title]) => (
-          <View key={key} style={styles.settingRow}>
-            <Text style={{ fontWeight: "700", fontSize: 14, color: theme.ink }}>{title}</Text>
-            <Switch
-              value={settings[key]}
-              onValueChange={() => setSettings((s) => ({ ...s, [key]: !s[key] }))}
-              trackColor={{ true: theme.violet, false: "#ddd6fe" }}
-            />
-          </View>
-        ))}
+        <Text style={styles.sub}>The demo account is shared. Biometric lock, privacy blur, and proactive nudges are not implemented.</Text>
       </View>
     </ScrollView>
   );
