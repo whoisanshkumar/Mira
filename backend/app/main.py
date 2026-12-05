@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.api import routes_auth, routes_chat, routes_clinics, routes_consults, routes_cycle, routes_sos, routes_datasets
+from app.api import routes_auth, routes_chat, routes_clinics, routes_consults, routes_cycle, routes_sos, routes_datasets, routes_preview_relay
 from app.core.config import settings
 from app.db.session import Base, SessionLocal, ensure_schema, engine
 from app.seed import seed
@@ -71,5 +71,5 @@ def readiness():
     return {"status": "ok", "database": engine.dialect.name}
 
 
-for r in (routes_auth, routes_chat, routes_clinics, routes_consults, routes_cycle, routes_sos, routes_datasets):
+for r in (routes_auth, routes_chat, routes_clinics, routes_consults, routes_cycle, routes_sos, routes_datasets, routes_preview_relay):
     app.include_router(r.router, prefix="/api")

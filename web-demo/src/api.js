@@ -41,9 +41,21 @@ async function login() {
   return data;
 }
 
+// Some embedded preview gateways strip both authentication headers and cookies.
+// After a rejected retry, send the same signed token in a POST body to an
+// explicitly enabled, allowlisted same-origin relay. Never put tokens in URLs.
+async function previewRelay(path, method, body, signal) {
+  if (API_BASE) throw new Error("Authentication failed");
+  return fetch("/api/_preview-relay", {
+    method: "POST", credentials: "same-origin", signal,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, method, body: body ? JSON.parse(body) : null, token }),
+  });
+}
+
 async function request(path, options = {}, retry = true) {
   if (!token) await login();
-  const res = await fetch(`${API_BASE}/api${path}`, {
+  let res = await fetch(`${API_BASE}/api${path}`, {
     ...options,
     credentials: API_BASE ? "include" : "same-origin",
     headers: {
@@ -56,6 +68,9 @@ async function request(path, options = {}, retry = true) {
   if (res.status === 401 && retry) {
     await login();
     return request(path, options, false);
+  }
+  if (res.status === 401 && !retry && !API_BASE) {
+    res = await previewRelay(path, options.method || "GET", options.body, options.signal);
   }
   if (!res.ok) {
     const detail = await res.json().catch(() => ({}));
@@ -78,6 +93,9 @@ async function streamChat(message, { signal, onEvent, shareCycleHistory = false 
   if (res.status === 401) {
     await login();
     res = await send();
+    if (res.status === 401 && !API_BASE) {
+      res = await previewRelay("/chat/stream", "POST", JSON.stringify({ message, share_cycle_history: shareCycleHistory }), signal);
+    }
   }
   // Disabled or older servers have not saved the message yet.
   if (res.status === 404 || res.status === 405) {

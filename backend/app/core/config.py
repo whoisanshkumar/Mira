@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./mira.db"
     secret_key: str = "mira-dev-secret-change-me"
     token_expire_days: int = 30
+    # Local preview fallback, disabled in deployed environments by default.
+    preview_body_auth_enabled: bool = False
     cors_origins: str = "*"
     cors_origin_regex: str = ""
 

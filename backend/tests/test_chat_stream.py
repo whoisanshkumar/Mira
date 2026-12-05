@@ -299,3 +299,25 @@ def test_browser_cookie_auth_rejects_cross_origin_mutations(client):
     assert client.get('/api/chat/history').status_code == 401
     cross_login = client.post('/api/auth/login', headers={'Origin':'https://evil.example'}, json={'email':'demo@mira.app','password':'mira1234'})
     assert 'set-cookie' not in cross_login.headers
+
+
+def test_opt_in_preview_relay_requires_token_and_preserves_ownership(client, monkeypatch):
+    from uuid import uuid4
+    bearer = client.headers.pop('Authorization').removeprefix('Bearer ')
+    client.cookies.clear()
+    payload = {'method': 'GET', 'path': '/chat/history', 'body': None, 'token': bearer}
+    assert client.post('/api/_preview-relay', json=payload).status_code == 404
+    monkeypatch.setattr(settings, 'preview_body_auth_enabled', True)
+    assert client.post('/api/_preview-relay', json={**payload, 'token': 'invalid'}).status_code == 401
+    assert client.post('/api/_preview-relay', json={**payload, 'path': '/_preview-relay'}).status_code == 400
+    assert client.post('/api/_preview-relay', json={**payload, 'path': '/auth/login'}).status_code == 400
+    assert client.post('/api/_preview-relay', json=payload).status_code == 200
+    response = client.post('/api/_preview-relay', json={'method': 'POST', 'path': '/chat/stream',
+        'body': {'message': 'What is PCOS?'}, 'token': bearer})
+    assert response.status_code == 200 and response.headers['content-type'].startswith('text/event-stream')
+    assert events(response)[-1][0] == 'done'
+    reg = client.post('/api/auth/register', json={'name': 'Other', 'email': f'{uuid4().hex}@example.com', 'password': 'password123'})
+    client.cookies.clear()
+    other = reg.json()['access_token']
+    history = client.post('/api/_preview-relay', json={**payload, 'token': other})
+    assert history.status_code == 200 and history.json() == []

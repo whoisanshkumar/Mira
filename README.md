@@ -346,3 +346,14 @@ endpoint and explicit chat request “What is the PCOS dataset?” return only t
 summary; if the file isn't present, they report it unavailable. Local private files
 are not automatically deployed to Vercel. Review permissions and data protection
 before sharing even aggregated data.
+
+#### Embedded preview authentication
+
+Some embedded preview gateways strip authorization headers and cookies. For a
+local, trusted demo only, start the API with `PREVIEW_BODY_AUTH_ENABLED=true`.
+After two rejected header/cookie requests the same-origin web client can send the
+signed token in a JSON POST to an allowlisted internal relay; normal endpoint
+identity and ownership checks still apply. The relay is disabled by default, does
+not accept arbitrary URLs, and should not be enabled with request-body logging.
+It buffers the current extractive SSE response rather than streaming live model
+tokens. This shared demo account must not be used for private health records.
