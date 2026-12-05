@@ -42,7 +42,9 @@ app.add_middleware(
     allow_origins=origins if origins != ["*"] else ["*"],
     # Optional extra pattern (e.g. Vercel preview URLs: https://.*\.vercel\.app)
     allow_origin_regex=settings.cors_origin_regex or None,
-    allow_credentials=False,
+    # Protected cross-origin Vercel previews may require browser SSO cookies.
+    # Never allow credentials when any origin is accepted.
+    allow_credentials="*" not in origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )

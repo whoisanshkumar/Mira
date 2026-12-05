@@ -28,6 +28,7 @@ try { cachedUser = JSON.parse(store.get("mira_user") || "null"); } catch { cache
 async function login() {
   const res = await fetch(`${API_BASE}/api/auth/login`, {
     method: "POST",
+    credentials: API_BASE ? "include" : "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
   });
@@ -44,6 +45,7 @@ async function request(path, options = {}, retry = true) {
   if (!token) await login();
   const res = await fetch(`${API_BASE}/api${path}`, {
     ...options,
+    credentials: API_BASE ? "include" : "same-origin",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
@@ -68,6 +70,7 @@ async function streamChat(message, { signal, onEvent, shareCycleHistory = false 
   if (!token) await login();
   const send = () => fetch(`${API_BASE}/api/chat/stream`, {
     method: "POST", signal,
+    credentials: API_BASE ? "include" : "same-origin",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "X-Mira-Token": token },
     body: JSON.stringify({ message, share_cycle_history: shareCycleHistory }),
   });
