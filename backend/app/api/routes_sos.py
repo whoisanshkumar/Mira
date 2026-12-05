@@ -14,6 +14,8 @@ router = APIRouter(prefix="/sos", tags=["sos"])
 
 @router.post("", response_model=SOSOut, status_code=201)
 def trigger_sos(body: SOSIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if body.audio_recorded:
+        raise HTTPException(422, "Audio recording is not supported")
     alert = SOSAlert(
         user_id=user.id,
         kind=body.kind if body.kind in ("panic", "sos_pad", "harassment") else "panic",

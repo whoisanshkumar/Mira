@@ -28,6 +28,7 @@ try { cachedUser = JSON.parse(store.get("mira_user") || "null"); } catch { cache
 async function login() {
   const res = await fetch(`${API_BASE}/api/auth/login`, {
     method: "POST",
+    credentials: API_BASE ? "include" : "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: EMAIL, password: PASSWORD }),
   });
@@ -40,19 +41,21 @@ async function login() {
   return data;
 }
 
-async function request(path, options = {}) {
+async function request(path, options = {}, retry = true) {
   if (!token) await login();
   const res = await fetch(`${API_BASE}/api${path}`, {
     ...options,
+    credentials: API_BASE ? "include" : "same-origin",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
+      "X-Mira-Token": token,
       ...(options.headers || {}),
     },
   });
-  if (res.status === 401) {
+  if (res.status === 401 && retry) {
     await login();
-    return request(path, options);
+    return request(path, options, false);
   }
   if (!res.ok) {
     const detail = await res.json().catch(() => ({}));
@@ -62,7 +65,63 @@ async function request(path, options = {}) {
   return res.json();
 }
 
+// SSE over POST allows the same authenticated request body as /chat.
+async function streamChat(message, { signal, onEvent, shareCycleHistory = false }) {
+  if (!token) await login();
+  const send = () => fetch(`${API_BASE}/api/chat/stream`, {
+    method: "POST", signal,
+    credentials: API_BASE ? "include" : "same-origin",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "X-Mira-Token": token },
+    body: JSON.stringify({ message, share_cycle_history: shareCycleHistory }),
+  });
+  let res = await send();
+  if (res.status === 401) {
+    await login();
+    res = await send();
+  }
+  // Disabled or older servers have not saved the message yet.
+  if (res.status === 404 || res.status === 405) {
+    const result = await request("/chat", { method: "POST", body: JSON.stringify({ message, share_cycle_history: shareCycleHistory }), signal });
+    onEvent("done", result);
+    return;
+  }
+  if (!res.ok || !res.body) {
+    const detail = await res.json().catch(() => ({}));
+    throw new Error(detail.detail || `Request failed (${res.status})`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let complete = false;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
+      // Normalise CRLF even if split across reads.
+      buffer = buffer.replace(/\r\n/g, "\n");
+      let boundary;
+      while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const lines = frame.split("\n");
+        const eventName = lines.find((line) => line.startsWith("event:"))?.slice(6).trim();
+        const data = lines.filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
+        if (!eventName || !data) continue;
+        const parsed = JSON.parse(data);
+        if (eventName === "error") throw new Error(parsed.message || "Mira couldn't finish her reply.");
+        if (eventName === "done") complete = true;
+        onEvent(eventName, parsed);
+      }
+      if (done) break;
+    }
+    if (!complete) throw new Error("Connection ended before Mira finished. Please try again.");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export const api = {
+  streamChat,
   get: (p) => request(p),
   post: (p, body) => request(p, { method: "POST", body: JSON.stringify(body) }),
   patch: (p, body) => request(p, { method: "PATCH", body: JSON.stringify(body) }),

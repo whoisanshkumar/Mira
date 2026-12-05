@@ -6,10 +6,12 @@ from app.models.entities import (
     EmergencyContact,
     Reel,
     SOSAlert,
+    SyntheticQuestionnaireDataset,
     User,
 )
 
 __all__ = [
+    "SyntheticQuestionnaireDataset",
     "User",
     "CycleLog",
     "ChatMessage",

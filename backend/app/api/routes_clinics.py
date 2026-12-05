@@ -23,8 +23,8 @@ def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
 
 @router.get("", response_model=list[ClinicOut])
 def list_clinics(
-    lat: float | None = Query(default=None),
-    lng: float | None = Query(default=None),
+    lat: float | None = Query(default=None, ge=-90, le=90),
+    lng: float | None = Query(default=None, ge=-180, le=180),
     radius_km: float = Query(default=15, ge=0.5, le=100),
     _: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -32,7 +32,8 @@ def list_clinics(
     clinics = db.scalars(select(Clinic)).all()
     out: list[ClinicOut] = []
     for c in clinics:
-        item = ClinicOut.model_validate(c)
+        # Seeded listings are examples, not verified real-world care providers.
+        item = ClinicOut.model_validate(c).model_copy(update={"verified": False})
         if lat is not None and lng is not None:
             d = _haversine_km(lat, lng, c.lat, c.lng)
             item.distance_km = round(d, 2)

@@ -12,14 +12,9 @@ import {
 } from "react-native";
 import Avatar from "../../components/Avatar";
 import { api } from "../../lib/api";
-import { phaseEmoji, theme } from "../../lib/theme";
+import { theme } from "../../lib/theme";
 
-const QUICK = [
-  "I have cramps today",
-  "I'm feeling really moody",
-  "Explain my cycle phases",
-  "I feel unsafe right now",
-];
+const QUICK = ["What is the FedCycle dataset?", "What is PCOS?", "What are the symptoms of endometriosis?", "What is menopause?", "I feel unsafe right now"];
 
 type Msg = { role: "user" | "assistant"; content: string };
 
@@ -27,13 +22,14 @@ export default function HomeScreen() {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  const [pred, setPred] = useState<any>(null);
+  const [datasetStatus, setDatasetStatus] = useState<{ available: boolean } | null>(null);
+  const [engine, setEngine] = useState<string | null>(null);
   const [name, setName] = useState("there");
   const scrollRef = useRef<any>(null);
 
   useEffect(() => {
     api.get<Msg[]>("/chat/history").then(setMessages).catch(() => {});
-    api.get<any>("/cycle/predictions").then(setPred).catch(() => {});
+    api.get<{ available: boolean }>("/datasets/gyn/status").then(setDatasetStatus).catch(() => setDatasetStatus({ available: false }));
     api.get<any>("/auth/me").then((u) => setName(u.name)).catch(() => {});
   }, []);
 
@@ -48,8 +44,9 @@ export default function HomeScreen() {
     setMessages((m) => [...m, { role: "user", content: msg }]);
     setBusy(true);
     try {
-      const res = await api.post<{ reply: string }>("/chat", { message: msg });
+      const res = await api.post<{ reply: string; engine: string }>("/chat", { message: msg });
       setMessages((m) => [...m, { role: "assistant", content: res.reply }]);
+      setEngine(res.engine);
     } catch {
       setMessages((m) => [...m, { role: "assistant", content: "I couldn't reach my brain — is the backend running?" }]);
     } finally {
@@ -57,9 +54,6 @@ export default function HomeScreen() {
     }
   }
 
-  const chipText = pred?.has_data
-    ? `Day ${pred.cycle_day} · ${phaseEmoji[pred.phase] || ""} ${pred.phase} · period in ${pred.days_until_next}d`
-    : "Log your first period to unlock insights";
 
   return (
     <KeyboardAvoidingView
@@ -70,7 +64,7 @@ export default function HomeScreen() {
       <ScrollView contentContainerStyle={styles.page} ref={scrollRef}>
         <Text style={styles.greet}>Hi {name} ✨</Text>
         <View style={styles.pill}>
-          <Text style={styles.pillText}>{chipText}</Text>
+          <Text style={styles.pillText}>Gynecology reference assistant</Text>
         </View>
 
         <Avatar moodTag="🌸 Mira is here with you" />
@@ -84,7 +78,7 @@ export default function HomeScreen() {
         </View>
 
         {messages.length === 0 && !busy && (
-          <Bubble msg={{ role: "assistant", content: `hi ${name} 🌸 I'm Mira — your safe space. period questions, mood swings, sex-ed, or just a bad day: tell me anything.` }} />
+          <Bubble msg={{ role: "assistant", content: `Hi ${name}, I'm Mira, a gynecology reference assistant, not a doctor. The demo account is shared; don't enter private information.` }} />
         )}
         {messages.map((m, i) => <Bubble key={i} msg={m} />)}
         {busy && (
@@ -94,6 +88,11 @@ export default function HomeScreen() {
         )}
       </ScrollView>
 
+      <View style={styles.privacy}>
+        <Text style={styles.privacyText}>{datasetStatus === null ? "Checking GYN reference dataset…" : datasetStatus.available ? "GYN reference connected. Answers quote matching records; accuracy depends on the source." : "GYN reference dataset unavailable or not connected. Medical questions will receive an unavailable response."}</Text>
+        <Text style={styles.privacyText}>Messages are stored in the shared demo account. Emergency detection is not comprehensive. Do not submit private records.</Text>
+        {engine && <Text style={styles.privacyText}>{engine === "safety" ? "Emergency guidance" : engine === "gyn_dataset" ? "Extracted from the GYN reference dataset" : engine === "research_dataset" ? "Research dataset summary · not medical advice" : "Dataset-only policy response"}</Text>}
+      </View>
       <View style={styles.inputRow}>
         <TextInput
           style={styles.input}
@@ -146,6 +145,9 @@ const styles = StyleSheet.create({
   assistant: { backgroundColor: "#fff", borderTopLeftRadius: 6, borderWidth: 1, borderColor: theme.line },
   user: { backgroundColor: theme.violet, alignSelf: "flex-end", borderBottomRightRadius: 6 },
   msgText: { fontSize: 14.5, lineHeight: 20, color: theme.ink },
+  privacy: { paddingHorizontal: 18, paddingTop: 8, backgroundColor: theme.cream },
+  privacyLabel: { fontSize: 11, fontWeight: "700", color: theme.inkSoft },
+  privacyText: { fontSize: 10.5, lineHeight: 15, color: theme.inkSoft, marginTop: 4 },
   inputRow: {
     flexDirection: "row",
     gap: 9,
