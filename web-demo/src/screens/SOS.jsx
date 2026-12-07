@@ -1,68 +1,39 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "../api.js";
-import { IconShare, IconMic, IconBox, IconChevron } from "../components/Icons.jsx";
+import { IconBox } from "../components/Icons.jsx";
 
 export default function SOS({ showToast, sheet, setSheet }) {
   const [armed, setArmed] = useState(false);
   const [status, setStatus] = useState("");
   const [activeAlert, setActiveAlert] = useState(null);
-  const [liveLoc, setLiveLoc] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [recSecs, setRecSecs] = useState(0);
   const [contacts, setContacts] = useState([]);
-  const [geo, setGeo] = useState(null);
-  const recTimer = useRef(null);
   const armTimer = useRef(null);
 
   useEffect(() => {
     api.get("/sos/contacts").then(setContacts).catch(() => {});
     api.get("/sos/alerts").then((a) => {
       const act = a.find((x) => x.status === "active");
-      if (act) { setActiveAlert(act); setStatus("Alert active — contacts notified"); }
+      if (act) { setActiveAlert(act); setStatus("Demo alert saved — no one notified"); }
     }).catch(() => {});
-    return () => { clearInterval(recTimer.current); clearTimeout(armTimer.current); };
+    return () => { clearTimeout(armTimer.current); };
   }, []);
 
-  useEffect(() => {
-    if (!liveLoc) return;
-    const id = navigator.geolocation?.watchPosition(
-      (p) => setGeo({ lat: p.coords.latitude, lng: p.coords.longitude }),
-      () => showToast("Location permission denied"),
-      { enableHighAccuracy: true }
-    );
-    return () => id && navigator.geolocation?.clearWatch(id);
-  }, [liveLoc]);
-
-  function getGeo() {
-    return new Promise((resolve) => {
-      if (!navigator.geolocation) return resolve(null);
-      navigator.geolocation.getCurrentPosition(
-        (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
-        () => resolve(geo),
-        { enableHighAccuracy: true, timeout: 5000 }
-      );
-    });
-  }
-
   async function triggerSOS(kind, message) {
-    const g = geo || (await getGeo());
-    if (g) setGeo(g);
     try {
       const alert = await api.post("/sos", {
         kind,
-        lat: g?.lat ?? null,
-        lng: g?.lng ?? null,
-        audio_recorded: recording,
+        lat: null,
+        lng: null,
+        audio_recorded: false,
         message,
       });
       setActiveAlert(alert);
-      const verb = kind === "sos_pad" ? "SOS Pad request sent" : "SOS alert sent";
-      setStatus(`${verb} · ${contacts.length} contact${contacts.length === 1 ? "" : "s"} notified`);
-      showToast(kind === "sos_pad"
-        ? "🛟 SOS Pad: sanitary supplies dispatch requested"
-        : "🚨 Live location + alert shared with your trusted contacts");
+      setStatus("Demo record saved — no one was notified");
+      showToast("Saved to demo account only. No notification or dispatch was sent.");
+      return true;
     } catch {
-      showToast("Couldn't send alert — try again");
+      showToast("Couldn't save the demo record");
+      return false;
     }
   }
 
@@ -73,29 +44,19 @@ export default function SOS({ showToast, sheet, setSheet }) {
       triggerSOS("panic", "Emergency SOS triggered from Mira app");
     } else {
       setArmed(true);
-      setStatus("Tap again to confirm — notifying your contacts");
+      setStatus("Tap again to save a demo alert; no one will be notified");
       armTimer.current = setTimeout(() => { setArmed(false); setStatus(""); }, 4000);
-    }
-  }
-
-  function toggleRecord() {
-    if (recording) {
-      clearInterval(recTimer.current);
-      setRecording(false);
-      showToast(`🎤 Audio clip (${recSecs}s) will attach to your alert`);
-    } else {
-      setRecSecs(0);
-      setRecording(true);
-      recTimer.current = setInterval(() => setRecSecs((s) => s + 1), 1000);
     }
   }
 
   async function resolveAlert() {
     if (!activeAlert) return;
-    await api.patch(`/sos/alerts/${activeAlert.id}/resolve`, {}).catch(() => {});
-    setActiveAlert(null);
-    setStatus("✅ Alert resolved — stay safe");
-    showToast("Alert marked resolved");
+    try {
+      await api.patch(`/sos/alerts/${activeAlert.id}/resolve`, {});
+      setActiveAlert(null);
+      setStatus("Demo record marked resolved");
+      showToast("Demo record marked resolved");
+    } catch { showToast("Couldn't update the demo record"); }
   }
 
   async function addContact(e) {
@@ -118,7 +79,8 @@ export default function SOS({ showToast, sheet, setSheet }) {
       <div className="sos-hero">
         <div className="h2" style={{ color: "#e11d48" }}>Safety &amp; SOS Hub</div>
         <p className="sub" style={{ maxWidth: 280, margin: "4px auto 0" }}>
-          One tap shares your <b>live location</b> with trusted contacts and starts encrypted audio recording.
+          Demo only: saves a record in the shared account. No contacts or services are notified.
+          In immediate danger, call <a href="tel:112">112</a> in India or your local emergency number.
         </p>
 
         <div className="sos-btn-wrap">
@@ -127,7 +89,7 @@ export default function SOS({ showToast, sheet, setSheet }) {
             {armed ? "SURE?" : "SOS"}
           </button>
         </div>
-        <div className="sos-status">{status || (activeAlert ? "Alert active" : "Tap twice quickly in an emergency")}</div>
+        <div className="sos-status">{status || (activeAlert ? "Alert active" : "Tap twice to save a demo alert")}</div>
 
         {activeAlert && (
           <button className="btn flat small" style={{ marginTop: 8 }} onClick={resolveAlert}>
@@ -137,30 +99,19 @@ export default function SOS({ showToast, sheet, setSheet }) {
       </div>
 
       <div className="sos-grid">
-        <button className={`sos-tile ${liveLoc ? "on" : ""}`} onClick={() => { setLiveLoc(!liveLoc); showToast(liveLoc ? "Live location sharing off" : "📍 Live location sharing ON for trusted contacts"); }}>
-          <span className="ic" style={{ background: "#e0f2fe", color: "#0369a1" }}><IconShare /></span>
-          <span className="tt">Live location</span>
-          <span className="ss">{liveLoc ? "Sharing with 2 contacts" : "Share GPS with your circle"}</span>
-        </button>
-
-        <button className={`sos-tile ${recording ? "on" : ""}`} onClick={toggleRecord}>
-          <span className="ic" style={{ background: "#fee2e2", color: "#b91c1c" }}>
-            {recording ? <span className="rec-dot" /> : <IconMic />}
-          </span>
-          <span className="tt">{recording ? `Recording ${recSecs}s` : "Record audio"}</span>
-          <span className="ss">{recording ? "Tap to stop & attach" : "Encrypted evidence clip"}</span>
-        </button>
+        <div className="sos-tile"><span className="tt">Live location unavailable</span><span className="ss">Location is not shared with contacts.</span></div>
+        <div className="sos-tile"><span className="tt">Audio recording unavailable</span><span className="ss">No audio is recorded or attached.</span></div>
 
         <button className="sos-tile" onClick={() => triggerSOS("sos_pad", "Urgent sanitary supplies needed")}>
           <span className="ic" style={{ background: "#fce7f3", color: "#be185d" }}><IconBox /></span>
           <span className="tt">SOS Pad</span>
-          <span className="ss">Urgent sanitary supplies, fast</span>
+          <span className="ss">Demo record only — no dispatch</span>
         </button>
 
         <button className="sos-tile" onClick={() => setSheet({ type: "harass" })}>
           <span className="ic" style={{ background: "#ede9fe", color: "#6d28d9" }}>⚖️</span>
           <span className="tt">Report</span>
-          <span className="ss">Harassment — file a report</span>
+          <span className="ss">Demo record only — no report sent</span>
         </button>
       </div>
 
@@ -174,7 +125,7 @@ export default function SOS({ showToast, sheet, setSheet }) {
               <div className="ph">{c.relation ? `${c.relation} · ` : ""}{c.phone}</div>
             </div>
             <a href={`tel:${c.phone.replace(/\s/g, "")}`} className="btn small ghost" style={{ padding: "7px 12px" }}>Call</a>
-            <button className="del" onClick={async () => { await api.del(`/sos/contacts/${c.id}`).catch(() => {}); setContacts((x) => x.filter((y) => y.id !== c.id)); }}>×</button>
+            <button className="del" onClick={async () => { try { await api.del(`/sos/contacts/${c.id}`); setContacts((x) => x.filter((y) => y.id !== c.id)); } catch { showToast("Couldn't delete contact"); } }}>×</button>
           </div>
         ))}
         <form onSubmit={addContact} style={{ display: "flex", gap: 8, padding: "10px 0 6px" }}>
@@ -186,8 +137,7 @@ export default function SOS({ showToast, sheet, setSheet }) {
       </div>
 
       <p className="sub center" style={{ marginTop: 14, fontSize: 11.5 }}>
-        Alerts are encrypted end-to-end · shared only with your trusted circle ·<br />
-        production: Twilio SMS/WhatsApp + live Socket.io location streaming
+        Contacts are stored in the shared demo account and are not notified automatically.
       </p>
 
       {sheet?.type === "harass" && (
@@ -196,17 +146,16 @@ export default function SOS({ showToast, sheet, setSheet }) {
             <div className="grab" />
             <h3>Report harassment</h3>
             <p className="sub" style={{ marginBottom: 12 }}>
-              Your report goes to Mira's safety team with optional location &amp; audio evidence. Anonymous by default.
+              This saves a demo record in the shared account only. It is not anonymous and is not sent to a safety team or authorities. Do not enter sensitive details.
             </p>
             <form onSubmit={async (e) => {
               e.preventDefault();
               const text = new FormData(e.target).get("details");
-              await triggerSOS("harassment", String(text));
-              setSheet(null);
+              if (await triggerSOS("harassment", String(text))) setSheet(null);
             }}>
               <textarea className="input" name="details" rows={4} required placeholder="What happened? (date, place, person…)" />
               <button className="btn" style={{ width: "100%", marginTop: 12 }} type="submit">
-                Submit report &amp; alert contacts
+                Save demo record
               </button>
             </form>
           </div>

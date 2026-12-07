@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DDL, Date, DateTime, Float, ForeignKey, Integer, String, Text, event
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
@@ -14,6 +14,12 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(120))
     password_hash: Mapped[str] = mapped_column(String(255))
     avatar_style: Mapped[str] = mapped_column(String(40), default="aurora")
+    # Health profile — stored on the account, not automatically sent to models.
+    age: Mapped[int | None] = mapped_column(nullable=True)
+    sex: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    allergies: Mapped[list] = mapped_column(JSON, default=list)
+    conditions: Mapped[list] = mapped_column(JSON, default=list)
+    medications: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     cycle_logs: Mapped[list["CycleLog"]] = relationship(back_populates="user", cascade="all, delete-orphan")
@@ -46,6 +52,7 @@ class ChatMessage(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     role: Mapped[str] = mapped_column(String(20))  # user | assistant
     content: Mapped[str] = mapped_column(Text)
+    policy_version: Mapped[str | None] = mapped_column(String(30), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
     user: Mapped[User] = relationship(back_populates="chat_messages")
@@ -63,7 +70,7 @@ class Clinic(Base):
     phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
     rating: Mapped[float] = mapped_column(Float, default=4.5)
     review_count: Mapped[int] = mapped_column(Integer, default=0)
-    verified: Mapped[bool] = mapped_column(Boolean, default=True)  # "Mira Verified"
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)  # Unverified demo listing
     open_now: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
@@ -103,7 +110,7 @@ class Consultation(Base):
     specialty: Mapped[str | None] = mapped_column(String(120), nullable=True)
     scheduled_at: Mapped[datetime] = mapped_column(DateTime)
     fee_inr: Mapped[int] = mapped_column(Integer, default=499)
-    status: Mapped[str] = mapped_column(String(20), default="confirmed")  # confirmed | completed | cancelled
+    status: Mapped[str] = mapped_column(String(20), default="demo")  # demo record; not a real booking
 
 
 class Reel(Base):
@@ -116,4 +123,23 @@ class Reel(Base):
     duration_sec: Mapped[int] = mapped_column(Integer, default=45)
     views: Mapped[int] = mapped_column(Integer, default=0)
     gradient: Mapped[str] = mapped_column(String(80), default="rose")  # visual theme key
-    verified: Mapped[bool] = mapped_column(Boolean, default=True)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SyntheticQuestionnaireDataset(Base):
+    """Isolated test data, never linked to a user or used as medical context."""
+    __tablename__ = "synthetic_questionnaire_datasets"
+
+    dataset_key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    source_sha256: Mapped[str] = mapped_column(String(64))
+    records: Mapped[list] = mapped_column(JSON)
+    summary: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+# Supabase's PostgREST roles must not read uploaded records directly. The API
+# exposes aggregates only. PostgreSQL table owners retain backend access.
+event.listen(
+    SyntheticQuestionnaireDataset.__table__, "after_create",
+    DDL("ALTER TABLE synthetic_questionnaire_datasets ENABLE ROW LEVEL SECURITY").execute_if(dialect="postgresql"),
+)

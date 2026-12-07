@@ -7,3 +7,8 @@ __pycache__/
 .expo/
 dist/
 .DS_Store
+
+# Local cycle imports may contain sensitive health data
+private-data/
+# Generated Vercel static output; never commit bundled private data.
+backend/public/

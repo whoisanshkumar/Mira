@@ -1,6 +1,6 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_serializer
 
 
 # ---------- auth ----------
@@ -20,8 +20,23 @@ class UserOut(BaseModel):
     email: str
     name: str
     avatar_style: str
+    age: int | None = None
+    sex: str | None = None
+    allergies: list[str] = []
+    conditions: list[str] = []
+    medications: list[str] = []
 
     model_config = {"from_attributes": True}
+
+
+class ProfileUpdateIn(BaseModel):
+    """PATCH /auth/me — stored profile fields, not automatically sent to AI."""
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    age: int | None = Field(default=None, ge=1, le=120)
+    sex: str | None = Field(default=None, max_length=20)
+    allergies: list[str] | None = None
+    conditions: list[str] | None = None
+    medications: list[str] | None = None
 
 
 class TokenOut(BaseModel):
@@ -66,15 +81,23 @@ class CyclePredictions(BaseModel):
     avg_cycle_length: int = 28
 
 
+# ---------- cycle CSV import ----------
+class CycleCsvIn(BaseModel):
+    csv_text: str = Field(min_length=1, max_length=1_000_000)
+
+
 # ---------- chat ----------
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
+    share_cycle_history: bool = False  # accepted for older clients; ignored in dataset-only mode
 
 
 class ChatOut(BaseModel):
     reply: str
-    engine: str  # openai | anthropic | mock
+    engine: str  # gyn_dataset | research_dataset | policy | safety
     context_used: dict = {}
+    emotion: str | None = None  # EMPATHETIC | CALM_INFORMATIVE | ENCOURAGING | URGENT_ALERT
+    action: dict | None = None  # {"type": "TRIGGER_SOS_OVERLAY", "payload": {...}}
 
 
 class ChatMessageOut(BaseModel):
@@ -109,7 +132,7 @@ class SOSIn(BaseModel):
     lat: float | None = None
     lng: float | None = None
     audio_recorded: bool = False
-    message: str | None = None
+    message: str | None = Field(default=None, max_length=4000)
 
 
 class SOSOut(BaseModel):
@@ -121,6 +144,8 @@ class SOSOut(BaseModel):
     audio_recorded: bool
     message: str | None
     created_at: datetime
+    delivery: str = "not_sent"
+    notice: str = "Demo record only: contacts and emergency services are not notified."
 
     model_config = {"from_attributes": True}
 
@@ -128,7 +153,7 @@ class SOSOut(BaseModel):
 class ContactIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     phone: str = Field(min_length=5, max_length=30)
-    relation: str | None = None
+    relation: str | None = Field(default=None, max_length=60)
 
 
 class ContactOut(BaseModel):
@@ -142,10 +167,10 @@ class ContactOut(BaseModel):
 
 # ---------- telehealth / reels ----------
 class ConsultationIn(BaseModel):
-    doctor_name: str
-    specialty: str | None = None
+    doctor_name: str = Field(min_length=1, max_length=160)
+    specialty: str | None = Field(default=None, max_length=120)
     scheduled_at: datetime
-    fee_inr: int = 499
+    fee_inr: int = Field(default=499, ge=0)
 
 
 class ConsultationOut(BaseModel):
@@ -155,6 +180,13 @@ class ConsultationOut(BaseModel):
     scheduled_at: datetime
     fee_inr: int
     status: str
+
+    @field_serializer("scheduled_at")
+    def serialize_scheduled_at(self, value: datetime) -> str:
+        # Storage is UTC-naive; always return an unambiguous UTC timestamp.
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
     model_config = {"from_attributes": True}
 

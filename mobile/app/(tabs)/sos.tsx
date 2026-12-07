@@ -1,7 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import * as Location from "expo-location";
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Animated, Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api } from "../../lib/api";
 import { theme } from "../../lib/theme";
 
@@ -9,7 +8,6 @@ export default function SosScreen() {
   const [armed, setArmed] = useState(false);
   const [status, setStatus] = useState("");
   const [activeAlert, setActiveAlert] = useState<any>(null);
-  const [liveLoc, setLiveLoc] = useState(false);
   const [contacts, setContacts] = useState<any[]>([]);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -26,7 +24,7 @@ export default function SosScreen() {
     api.get<any[]>("/sos/contacts").then(setContacts).catch(() => {});
     api.get<any[]>("/sos/alerts").then((a) => {
       const act = a.find((x) => x.status === "active");
-      if (act) { setActiveAlert(act); setStatus("Alert active — contacts notified"); }
+      if (act) { setActiveAlert(act); setStatus("Demo alert saved — no one notified"); }
     }).catch(() => {});
     return () => {
       if (armTimer.current) clearTimeout(armTimer.current);
@@ -34,27 +32,18 @@ export default function SosScreen() {
   }, []);
 
   async function trigger(kind: string, message?: string) {
-    let coords: { lat: number; lng: number } | null = null;
-    try {
-      const { status: perm } = await Location.requestForegroundPermissionsAsync();
-      if (perm === "granted") {
-        const pos = await Location.getCurrentPositionAsync({});
-        coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-      }
-    } catch {}
     try {
       const alert = await api.post("/sos", {
         kind,
-        lat: coords?.lat ?? null,
-        lng: coords?.lng ?? null,
+        lat: null,
+        lng: null,
         audio_recorded: false,
         message,
       });
       setActiveAlert(alert);
-      const verb = kind === "sos_pad" ? "SOS Pad request sent" : "SOS alert sent";
-      setStatus(`${verb} · ${contacts.length} contact${contacts.length === 1 ? "" : "s"} notified`);
+      setStatus("Demo record saved — no one was notified");
     } catch {
-      setStatus("Couldn't send alert — try again");
+      setStatus("Couldn't save the demo record");
     }
   }
 
@@ -65,16 +54,18 @@ export default function SosScreen() {
       trigger("panic", "Emergency SOS triggered from Mira app");
     } else {
       setArmed(true);
-      setStatus("Tap again to confirm — notifying your contacts");
+      setStatus("Tap again to save a demo alert; no one will be notified");
       armTimer.current = setTimeout(() => { setArmed(false); setStatus(""); }, 4000);
     }
   }
 
   async function resolve() {
     if (!activeAlert) return;
-    await api.patch(`/sos/alerts/${activeAlert.id}/resolve`, {}).catch(() => {});
-    setActiveAlert(null);
-    setStatus("✅ Alert resolved — stay safe");
+    try {
+      await api.patch(`/sos/alerts/${activeAlert.id}/resolve`, {});
+      setActiveAlert(null);
+      setStatus("Demo record marked resolved");
+    } catch { setStatus("Couldn't update the demo record"); }
   }
 
   async function addContact() {
@@ -83,7 +74,7 @@ export default function SosScreen() {
       const c = await api.post("/sos/contacts", { name: name.trim(), phone: phone.trim() });
       setContacts((x) => [...x, c]);
       setName(""); setPhone("");
-    } catch {}
+    } catch { setStatus("Couldn't add contact"); }
   }
 
   const scale = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.62, 1.15] });
@@ -93,9 +84,10 @@ export default function SosScreen() {
     <ScrollView contentContainerStyle={styles.page}>
       <Text style={[styles.h2, { color: theme.roseDeep, textAlign: "center" }]}>Safety &amp; SOS Hub</Text>
       <Text style={[styles.sub, { textAlign: "center" }]}>
-        One tap shares your live location with trusted contacts.
+        Demo only: records are saved to the shared account. No one is notified. In immediate danger call 112 in India or your local emergency number.
       </Text>
 
+      <Pressable onPress={() => Linking.openURL("tel:112").catch(() => setStatus("Unable to open dialer"))} accessibilityRole="link"><Text style={[styles.sub, { textAlign: "center", color: theme.roseDeep }]}>Call 112 in India</Text></Pressable>
       <View style={styles.sosWrap}>
         <Animated.View style={[styles.ring, { transform: [{ scale }], opacity }]} />
         <Animated.View style={[styles.ring, { transform: [{ scale }], opacity, position: "absolute" }]} />
@@ -103,7 +95,7 @@ export default function SosScreen() {
           <Text style={styles.sosLabel}>{armed ? "SURE?" : "SOS"}</Text>
         </Pressable>
       </View>
-      <Text style={styles.status}>{status || (activeAlert ? "Alert active" : "Tap twice quickly in an emergency")}</Text>
+      <Text style={styles.status}>{status || (activeAlert ? "Alert active" : "Tap twice to save a demo alert")}</Text>
       {activeAlert && (
         <Pressable style={[styles.tile, { alignSelf: "center", marginTop: 8 }]} onPress={resolve}>
           <Text style={{ fontWeight: "800", color: theme.ink }}>Mark alert resolved</Text>
@@ -111,28 +103,25 @@ export default function SosScreen() {
       )}
 
       <View style={styles.grid}>
-        <Pressable
-          style={[styles.tile, liveLoc && styles.tileOn]}
-          onPress={() => setLiveLoc(!liveLoc)}
-        >
+        <View style={styles.tile}>
           <Ionicons name="share-social" size={22} color="#0369a1" />
-          <Text style={styles.tileT}>Live location</Text>
-          <Text style={styles.tileS}>{liveLoc ? "Sharing with your circle" : "Share GPS in an emergency"}</Text>
-        </Pressable>
+          <Text style={styles.tileT}>Live location unavailable</Text>
+          <Text style={styles.tileS}>Location is not shared with contacts.</Text>
+        </View>
         <Pressable style={styles.tile} onPress={() => trigger("sos_pad", "Urgent sanitary supplies needed")}>
           <Ionicons name="cube" size={22} color="#be185d" />
           <Text style={styles.tileT}>SOS Pad</Text>
-          <Text style={styles.tileS}>Urgent sanitary supplies</Text>
+          <Text style={styles.tileS}>Demo record only — no dispatch</Text>
         </Pressable>
         <Pressable style={styles.tile} onPress={() => trigger("harassment", "Harassment report filed from app")}>
           <Ionicons name="scale" size={22} color="#6d28d9" />
           <Text style={styles.tileT}>Report</Text>
-          <Text style={styles.tileS}>Harassment — file a report</Text>
+          <Text style={styles.tileS}>Demo record only — no report sent</Text>
         </Pressable>
         <View style={styles.tile}>
           <Ionicons name="mic" size={22} color="#b91c1c" />
-          <Text style={styles.tileT}>Record audio</Text>
-          <Text style={styles.tileS}>Attach evidence to alert</Text>
+          <Text style={styles.tileT}>Audio recording unavailable</Text>
+          <Text style={styles.tileS}>No audio is recorded or attached.</Text>
         </View>
       </View>
 
@@ -148,8 +137,10 @@ export default function SosScreen() {
               <Text style={styles.sub}>{c.relation ? `${c.relation} · ` : ""}{c.phone}</Text>
             </View>
             <Pressable onPress={async () => {
-              await api.del(`/sos/contacts/${c.id}`).catch(() => {});
-              setContacts((x) => x.filter((y) => y.id !== c.id));
+              try {
+                await api.del(`/sos/contacts/${c.id}`);
+                setContacts((x) => x.filter((y) => y.id !== c.id));
+              } catch { setStatus("Couldn't delete contact"); }
             }}>
               <Ionicons name="trash-outline" size={18} color="#d1d5db" />
             </Pressable>

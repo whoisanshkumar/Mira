@@ -27,7 +27,7 @@ async function login() {
   return data;
 }
 
-async function request<T>(path: string, options: { method?: string; body?: any } = {}): Promise<T> {
+async function request<T>(path: string, options: { method?: string; body?: any } = {}, retry = true): Promise<T> {
   if (!token) await login();
   const res = await fetch(`${API_URL}/api${path}`, {
     method: options.method || "GET",
@@ -37,9 +37,9 @@ async function request<T>(path: string, options: { method?: string; body?: any }
     },
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
-  if (res.status === 401) {
+  if (res.status === 401 && retry) {
     await login();
-    return request<T>(path, options);
+    return request<T>(path, options, false);
   }
   if (!res.ok) {
     const detail = await res.json().catch(() => ({}));

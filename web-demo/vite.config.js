@@ -6,12 +6,13 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     port: 5173,
-    allowedHosts: true,
-    cors: true,
+    // Allow Arena preview hosts without allowing arbitrary hosts or origins.
+    allowedHosts: [".e2b.app"],
+    cors: false,
     proxy: {
       "/api": {
         target: "http://localhost:8000",
-        changeOrigin: true,
+        changeOrigin: false,
       },
     },
   },
